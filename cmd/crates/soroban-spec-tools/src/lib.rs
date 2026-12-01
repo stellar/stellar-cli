@@ -6,13 +6,13 @@ use itertools::Itertools;
 use serde_json::{json, Value};
 use stellar_xdr::{
     AccountId, BytesM, ContractExecutable, ContractExecutableExternalRef, ContractId,
-    Error as XdrError, Hash, Int128Parts, Int256Parts, MuxedEd25519Account, PublicKey, ScAddress,
-    ScBytes, ScContractInstance, ScMap, ScMapEntry, ScNonceKey, ScSpecEntry, ScSpecEventV0,
-    ScSpecFunctionV0, ScSpecTypeDef as ScType, ScSpecTypeMap, ScSpecTypeOption, ScSpecTypeResult,
-    ScSpecTypeTuple, ScSpecTypeUdt, ScSpecTypeVec, ScSpecUdtEnumV0, ScSpecUdtErrorEnumCaseV0,
-    ScSpecUdtErrorEnumV0, ScSpecUdtStructV0, ScSpecUdtUnionCaseTupleV0, ScSpecUdtUnionCaseV0,
-    ScSpecUdtUnionCaseVoidV0, ScSpecUdtUnionV0, ScString, ScSymbol, ScVal, ScVec, StringM,
-    UInt128Parts, UInt256Parts, Uint256, VecM,
+    Error as XdrError, Hash, Int128Parts, Int256Parts, MuxedContract, MuxedEd25519Account,
+    PublicKey, ScAddress, ScBytes, ScContractInstance, ScMap, ScMapEntry, ScNonceKey, ScSpecEntry,
+    ScSpecEventV0, ScSpecFunctionV0, ScSpecTypeDef as ScType, ScSpecTypeMap, ScSpecTypeOption,
+    ScSpecTypeResult, ScSpecTypeTuple, ScSpecTypeUdt, ScSpecTypeVec, ScSpecUdtEnumV0,
+    ScSpecUdtErrorEnumCaseV0, ScSpecUdtErrorEnumV0, ScSpecUdtStructV0, ScSpecUdtUnionCaseTupleV0,
+    ScSpecUdtUnionCaseV0, ScSpecUdtUnionCaseVoidV0, ScSpecUdtUnionV0, ScString, ScSymbol, ScVal,
+    ScVec, StringM, UInt128Parts, UInt256Parts, Uint256, VecM,
 };
 
 pub mod contract;
@@ -132,7 +132,7 @@ impl Spec {
             | ScType::String
             | ScType::Bool => String::new(),
             ScType::MuxedAddress => {
-                String::from("Can be public key (G13..), contract ID (C13...), or a muxed account (M13..), or an identity")
+                String::from("Can be public key (G13..), contract ID (C13...), a muxed account (M13..), a muxed contract (W13..), or an identity")
             }
             ScType::Address => String::from(
                 "Can be public key (G13..), a contract ID (C13...) or an identity (alice), ",
@@ -374,7 +374,7 @@ impl Spec {
         Ok(val)
     }
 
-    fn parse_udt(&self, name: &StringM<60>, value: &Value) -> Result<ScVal, Error> {
+    fn parse_udt(&self, name: &StringM<1024>, value: &Value) -> Result<ScVal, Error> {
         let name = &name.to_utf8_string_lossy();
         match (self.find(name)?, value) {
             (ScSpecEntry::UdtStructV0(strukt), Value::Object(map)) => {
@@ -687,7 +687,7 @@ impl Spec {
     /// # Panics
     ///
     /// May panic
-    pub fn udt_to_json(&self, name: &StringM<60>, sc_obj: &ScVal) -> Result<Value, Error> {
+    pub fn udt_to_json(&self, name: &StringM<1024>, sc_obj: &ScVal) -> Result<Value, Error> {
         let name = &name.to_utf8_string_lossy();
         let udt = self.find(name)?;
         Ok(match (sc_obj, udt) {
@@ -1172,6 +1172,16 @@ fn sc_address_to_json(v: &ScAddress) -> Value {
                 id: *id,
             }
         )),
+        ScAddress::MuxedContract(MuxedContract {
+            id,
+            contract_id: ContractId(h),
+        }) => Value::String(format!(
+            "{}",
+            stellar_strkey::MuxedContract {
+                contract_id: h.0,
+                id: *id,
+            }
+        )),
         ScAddress::ClaimableBalance(_) => todo!("ClaimableBalance is not supported"),
         ScAddress::LiquidityPool(_) => todo!("LiquidityPool is not supported"),
     }
@@ -1193,6 +1203,12 @@ fn sc_address_from_json(s: &str) -> Result<ScVal, Error> {
                     id: m.id,
                 }),
             )),
+            stellar_strkey::Strkey::MuxedContract(m) => {
+                Some(ScVal::Address(ScAddress::MuxedContract(MuxedContract {
+                    id: m.id,
+                    contract_id: ContractId(Hash(m.contract_id)),
+                })))
+            }
             _ => None,
         })?
         .ok_or(Error::InvalidValue(Some(ScType::Address)))
@@ -2235,6 +2251,42 @@ mod tests {
     }
 
     #[test]
+    fn test_sc_muxed_contract_address_roundtrip() {
+        let expected_contract = [
+            0x36, 0x3e, 0xaa, 0x38, 0x67, 0x84, 0x1f, 0xba, 0xd0, 0xf4, 0xed, 0x88, 0xc7, 0x79,
+            0xe4, 0xfe, 0x66, 0xe5, 0x6a, 0x24, 0x70, 0xdc, 0x98, 0xc0, 0xec, 0x9c, 0x07, 0x3d,
+            0x05, 0xc7, 0xb1, 0x03,
+        ];
+        let expected_id = 1_754_924_385_537_090_737_u64;
+
+        let muxed_addr = format!(
+            "{}",
+            stellar_strkey::MuxedContract {
+                contract_id: expected_contract,
+                id: expected_id,
+            }
+        );
+
+        match sc_address_from_json(&muxed_addr) {
+            Ok(ScVal::Address(ScAddress::MuxedContract(MuxedContract {
+                id,
+                contract_id: ContractId(Hash(contract_id)),
+            }))) => {
+                assert_eq!(contract_id, expected_contract);
+                assert_eq!(id, expected_id);
+            }
+            Ok(_) => panic!("Expected ScVal::Address(ScAddress::MuxedContract(_))"),
+            Err(e) => panic!("Unexpected error parsing MuxedContract address: {e}"),
+        }
+
+        let address = ScAddress::MuxedContract(MuxedContract {
+            id: expected_id,
+            contract_id: ContractId(Hash(expected_contract)),
+        });
+        assert_eq!(sc_address_to_json(&address), Value::String(muxed_addr));
+    }
+
+    #[test]
     fn test_u128_conversions() {
         // Test basic positive value
         let val = 42u128;
@@ -2456,7 +2508,7 @@ mod tests {
         ScSpecEventV0 {
             doc: StringM::default(),
             lib: StringM::default(),
-            name: ScSymbol(name.try_into().unwrap()),
+            name: name.try_into().unwrap(),
             prefix_topics: VecM::default(),
             params: VecM::default(),
             data_format: stellar_xdr::ScSpecEventDataFormat::SingleValue,
