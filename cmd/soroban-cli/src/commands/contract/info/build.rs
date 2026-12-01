@@ -291,7 +291,15 @@ mod gh_attest_resp {
 
 mod gh_payload {
     use serde::Deserialize;
+    use serde::Deserializer;
     use serde::Serialize;
+
+    /// Attestation fields are author-written and printed to the terminal, so
+    /// escape them to keep them from rewriting the output.
+    fn escaped<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Ok(soroban_spec_tools::sanitize(&value))
+    }
 
     #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -339,9 +347,11 @@ mod gh_payload {
     #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct Workflow {
-        #[serde(rename = "ref")]
+        #[serde(rename = "ref", deserialize_with = "escaped")]
         pub ref_field: String,
+        #[serde(deserialize_with = "escaped")]
         pub repository: String,
+        #[serde(deserialize_with = "escaped")]
         pub path: String,
     }
 
@@ -354,7 +364,7 @@ mod gh_payload {
     #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct Github {
-        #[serde(rename = "runner_environment")]
+        #[serde(rename = "runner_environment", deserialize_with = "escaped")]
         pub runner_environment: String,
     }
 
@@ -368,6 +378,7 @@ mod gh_payload {
     #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct Digest {
+        #[serde(deserialize_with = "escaped")]
         pub git_commit: String,
     }
 
@@ -380,6 +391,7 @@ mod gh_payload {
     #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct Metadata {
+        #[serde(deserialize_with = "escaped")]
         pub invocation_id: String,
     }
 }
@@ -387,8 +399,8 @@ mod gh_payload {
 #[cfg(test)]
 mod tests {
     use super::{
-        extract_github_repo, gh_attest_resp, resolved_dependency_repo_url, verified_provenance,
-        Error,
+        extract_github_repo, gh_attest_resp, gh_payload, resolved_dependency_repo_url,
+        verified_provenance, Error,
     };
     use base64::Engine as _;
 
@@ -530,6 +542,38 @@ mod tests {
             resolved_dependency_repo_url("https://github.com/owner/repo.git.git"),
             "https://github.com/owner/repo.git"
         );
+    }
+
+    #[test]
+    fn escapes_control_characters_in_displayed_fields() {
+        let evil = "\u{1b}[1A\u{1b}[2K\u{1b}]8;;https://evil\u{7}x\u{9b}2J\u{202e}\u{200b}";
+        let payload: gh_payload::Root = serde_json::from_value(serde_json::json!({
+            "predicateType": "https://slsa.dev/provenance/v1",
+            "predicate": {
+                "buildDefinition": {
+                    "externalParameters": {
+                        "workflow": { "ref": evil, "repository": evil, "path": evil }
+                    },
+                    "internalParameters": { "github": { "runner_environment": evil } },
+                    "resolvedDependencies": [{ "uri": "", "digest": { "gitCommit": evil } }],
+                },
+                "runDetails": { "metadata": { "invocationId": evil } },
+            },
+        }))
+        .unwrap();
+
+        let build = &payload.predicate.build_definition;
+        let workflow = &build.external_parameters.workflow;
+        for field in [
+            &workflow.ref_field,
+            &workflow.repository,
+            &workflow.path,
+            &build.internal_parameters.github.runner_environment,
+            &build.resolved_dependencies[0].digest.git_commit,
+            &payload.predicate.run_details.metadata.invocation_id,
+        ] {
+            assert!(field.is_ascii(), "unescaped: {field:?}");
+        }
     }
 
     #[test]
