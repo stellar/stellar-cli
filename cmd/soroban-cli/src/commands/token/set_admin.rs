@@ -169,7 +169,7 @@ impl Cmd {
         // stderr; echo the hash to stdout so readable output is scriptable too.
         if !output.is_json() {
             if let Some(tx_hash) = &receipt.tx_hash {
-                println!("{tx_hash}");
+                println!("{}", crate::utils::escape_control_characters(tx_hash));
             }
         }
 

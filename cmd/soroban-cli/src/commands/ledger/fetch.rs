@@ -91,8 +91,14 @@ impl Cmd {
                 println!("----------------------------------------------------\n");
                 for ledger in result.ledgers.clone() {
                     println!("Ledger Sequence: {}", ledger.sequence);
-                    println!("Hash: {}", ledger.hash);
-                    println!("Close Time: {}", ledger.ledger_close_time);
+                    println!(
+                        "Hash: {}",
+                        crate::utils::escape_control_characters(&ledger.hash)
+                    );
+                    println!(
+                        "Close Time: {}",
+                        crate::utils::escape_control_characters(&ledger.ledger_close_time)
+                    );
                     match self.xdr_format {
                         XdrFormat::Json => {
                             println!(

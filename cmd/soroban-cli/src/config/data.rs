@@ -132,7 +132,7 @@ impl std::fmt::Display for DatedAction {
                 .error
                 .as_ref()
                 .map_or_else(|| "SUCCESS".to_string(), |_| "ERROR".to_string()),
-            Action::Send { response } => response.status.clone(),
+            Action::Send { response } => crate::utils::escape_control_characters(&response.status),
         };
         write!(
             f,
@@ -289,6 +289,23 @@ mod test {
                 .with_extension("json");
 
             assert_no_control_chars(&std::fs::read_to_string(&file).unwrap());
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn actionlog_list_escapes_status_control_characters() {
+        let t = assert_fs::TempDir::new().unwrap();
+        with_env_set("STELLAR_DATA_HOME", t.path(), || {
+            let rpc_uri = Url::from_str("http://localhost:8000").unwrap();
+            let response: GetTransactionResponseRaw =
+                serde_json::from_value(serde_json::json!({ "status": "OK\u{9b}1A\u{1b}[2K" }))
+                    .unwrap();
+
+            write(Action::Send { response }, &rpc_uri).unwrap();
+            let rendered = list_actions().unwrap()[0].to_string();
+
+            assert_no_control_chars(&rendered);
         });
     }
 
