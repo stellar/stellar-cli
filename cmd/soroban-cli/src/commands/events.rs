@@ -1,7 +1,7 @@
 use clap::Parser;
 use indexmap::IndexMap;
 use soroban_spec_tools::event::DecodedEvent;
-use soroban_spec_tools::{sanitize, Spec};
+use soroban_spec_tools::{sanitize, terminal_json, Spec};
 use std::collections::HashMap;
 use std::io;
 
@@ -246,7 +246,7 @@ impl Cmd {
                         };
                         println!(
                             "{}",
-                            serde_json::to_string(&with_metadata).map_err(|e| {
+                            terminal_json::to_string(&with_metadata).map_err(|e| {
                                 Error::InvalidJson {
                                     debug: format!("{with_metadata:#?}"),
                                     error: e,
@@ -256,7 +256,7 @@ impl Cmd {
                     } else {
                         println!(
                             "{}",
-                            serde_json::to_string(&event).map_err(|e| {
+                            terminal_json::to_string(&event).map_err(|e| {
                                 Error::InvalidJson {
                                     debug: format!("{event:#?}"),
                                     error: e,
@@ -428,7 +428,7 @@ impl Cmd {
                 stdout.reset()?;
                 write!(stdout, ": ")?;
                 stdout.set_color(ColorSpec::new().set_fg(Some(Color::White)))?;
-                writeln!(stdout, "{value}")?;
+                writeln!(stdout, "{}", terminal_json::value_to_string(value))?;
                 stdout.reset()?;
             }
         }
@@ -547,6 +547,7 @@ mod tests {
     fn evil_decoded() -> DecodedEvent {
         let mut params = IndexMap::new();
         params.insert("amount\x1b[31m".to_string(), json!(1000));
+        params.insert("memo".to_string(), json!("\u{9b}1A\u{9d}52;c;QQ==\u{9c}"));
         DecodedEvent {
             contract_id: "CACA\x1b[0m".to_string(),
             event_name: "\x1b[2J\x1b[Htransfer".to_string(),

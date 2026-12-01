@@ -1,0 +1,8 @@
+disallowed-methods = [
+    { path = "serde_json::to_string", reason = "C1 controls stay unescaped; use soroban_spec_tools::terminal_json" },
+    { path = "serde_json::to_string_pretty", reason = "C1 controls stay unescaped; use soroban_spec_tools::terminal_json" },
+    { path = "serde_json::to_writer", reason = "C1 controls stay unescaped; use soroban_spec_tools::terminal_json" },
+    { path = "serde_json::to_writer_pretty", reason = "C1 controls stay unescaped; use soroban_spec_tools::terminal_json" },
+    { path = "serde_json::to_vec", reason = "C1 controls stay unescaped; use soroban_spec_tools::terminal_json" },
+    { path = "serde_json::to_vec_pretty", reason = "C1 controls stay unescaped; use soroban_spec_tools::terminal_json" },
+]

@@ -95,11 +95,17 @@ impl Cmd {
         let fee_table = FeeTable::new_from_transaction_response(&resp)?;
         match self.output {
             FeeOutputFormat::Json => {
-                println!("{}", serde_json::to_string(&fee_table)?);
+                println!(
+                    "{}",
+                    soroban_spec_tools::terminal_json::to_string(&fee_table)?
+                );
             }
             FeeOutputFormat::JsonFormatted => {
                 args::Args::print_tx_summary(&resp);
-                println!("{}", serde_json::to_string_pretty(&fee_table)?);
+                println!(
+                    "{}",
+                    soroban_spec_tools::terminal_json::to_string_pretty(&fee_table)?
+                );
             }
             FeeOutputFormat::Table => {
                 args::Args::print_tx_summary(&resp);

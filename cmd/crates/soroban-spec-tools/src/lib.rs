@@ -17,6 +17,7 @@ use stellar_xdr::{
 
 pub mod contract;
 pub mod event;
+pub mod terminal_json;
 pub mod test_utils;
 pub mod utils;
 mod verify;
@@ -1009,6 +1010,7 @@ pub fn to_string(v: &ScVal) -> Result<String, Error> {
             .map_err(|_| Error::InvalidValue(Some(ScType::Symbol)))?
             .to_string(),
         ScVal::LedgerKeyContractInstance => "LedgerKeyContractInstance".to_string(),
+        #[allow(clippy::disallowed_methods)] // escaped by callers at print time
         _ => serde_json::to_string(&to_json(v)?)?,
     })
 }

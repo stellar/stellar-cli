@@ -422,6 +422,7 @@ mod tests {
                 "runDetails": { "metadata": { "invocationId": "https://github.com/x/actions/runs/1" } },
             },
         });
+        #[allow(clippy::disallowed_methods)] // not printed to a terminal
         let encoded =
             base64::engine::general_purpose::STANDARD.encode(serde_json::to_vec(&payload).unwrap());
         serde_json::from_value(serde_json::json!({

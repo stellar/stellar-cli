@@ -159,30 +159,30 @@ impl Cmd {
                 live_until_ledger_seq.unwrap_or_default().to_string(),
             ],
             Output::Json => [
-                serde_json::to_string_pretty(&key).map_err(|error| {
+                soroban_spec_tools::terminal_json::to_string_pretty(&key).map_err(|error| {
                     Error::CannotPrintJsonResult {
                         result: key.clone(),
                         error,
                     }
                 })?,
-                serde_json::to_string_pretty(&val).map_err(|error| {
+                soroban_spec_tools::terminal_json::to_string_pretty(&val).map_err(|error| {
                     Error::CannotPrintJsonResult {
                         result: val.clone(),
                         error,
                     }
                 })?,
-                serde_json::to_string_pretty(&last_modified_ledger).map_err(|error| {
-                    Error::CannotPrintJsonResult {
+                soroban_spec_tools::terminal_json::to_string_pretty(&last_modified_ledger)
+                    .map_err(|error| Error::CannotPrintJsonResult {
                         result: val.clone(),
                         error,
-                    }
+                    })?,
+                soroban_spec_tools::terminal_json::to_string_pretty(
+                    &live_until_ledger_seq.unwrap_or_default(),
+                )
+                .map_err(|error| Error::CannotPrintJsonResult {
+                    result: val.clone(),
+                    error,
                 })?,
-                serde_json::to_string_pretty(&live_until_ledger_seq.unwrap_or_default()).map_err(
-                    |error| Error::CannotPrintJsonResult {
-                        result: val.clone(),
-                        error,
-                    },
-                )?,
             ],
             Output::Xdr => [
                 key.to_xdr_base64(Limits::depth(XDR_DEPTH_LIMIT))?,

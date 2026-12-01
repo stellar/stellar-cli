@@ -66,7 +66,8 @@ pub fn write(action: Action, rpc_url: &Url) -> Result<ulid::Ulid, Error> {
     };
     let id = ulid::Ulid::new();
     let file = actions_dir()?.join(id.to_string()).with_extension("json");
-    crate::config::locator::write_hardened_file(&file, serde_json::to_string(&data)?.as_bytes())?;
+    let json = soroban_spec_tools::terminal_json::to_string(&data)?;
+    crate::config::locator::write_hardened_file(&file, json.as_bytes())?;
     Ok(id)
 }
 
@@ -212,6 +213,7 @@ mod test {
     use super::*;
     use crate::test_utils::with_env_set;
     use serial_test::serial;
+    use soroban_spec_tools::test_utils::assert_no_control_chars;
 
     #[test]
     #[serial]
@@ -266,6 +268,27 @@ mod test {
                 contents.contains("rpc.example.com"),
                 "expected host to be preserved: {contents}"
             );
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn actionlog_file_escapes_control_characters() {
+        let t = assert_fs::TempDir::new().unwrap();
+        with_env_set("STELLAR_DATA_HOME", t.path(), || {
+            let rpc_uri = Url::from_str("http://localhost:8000").unwrap();
+            let sim = SimulateTransactionResponse {
+                error: Some("\u{9b}1A\u{9d}52;c;QQ==\u{9c}".to_string()),
+                ..Default::default()
+            };
+
+            let id = write(sim.into(), &rpc_uri).unwrap();
+            let file = actions_dir()
+                .unwrap()
+                .join(id.to_string())
+                .with_extension("json");
+
+            assert_no_control_chars(&std::fs::read_to_string(&file).unwrap());
         });
     }
 

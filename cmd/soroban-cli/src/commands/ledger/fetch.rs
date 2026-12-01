@@ -97,29 +97,42 @@ impl Cmd {
                         XdrFormat::Json => {
                             println!(
                                 "Header: {}",
-                                serde_json::to_string_pretty(&ledger.header_json)?
+                                soroban_spec_tools::terminal_json::to_string_pretty(
+                                    &ledger.header_json
+                                )?
                             );
                             println!(
                                 "MetaData: {}",
-                                serde_json::to_string_pretty(&ledger.metadata_json)?
+                                soroban_spec_tools::terminal_json::to_string_pretty(
+                                    &ledger.metadata_json
+                                )?
                             );
                         }
                         XdrFormat::Xdr => {
                             println!(
                                 "Header: {}",
-                                serde_json::to_string_pretty(&ledger.header_xdr)?
+                                soroban_spec_tools::terminal_json::to_string_pretty(
+                                    &ledger.header_xdr
+                                )?
                             );
                             println!(
                                 "MetaData: {}",
-                                serde_json::to_string_pretty(&ledger.metadata_xdr)?
+                                soroban_spec_tools::terminal_json::to_string_pretty(
+                                    &ledger.metadata_xdr
+                                )?
                             );
                         }
                     }
                     println!("----------------------------------------------------\n");
                 }
             }
-            OutputFormat::Json => println!("{}", serde_json::to_string(&result)?),
-            OutputFormat::JsonFormatted => println!("{}", serde_json::to_string_pretty(&result)?),
+            OutputFormat::Json => {
+                println!("{}", soroban_spec_tools::terminal_json::to_string(&result)?);
+            }
+            OutputFormat::JsonFormatted => println!(
+                "{}",
+                soroban_spec_tools::terminal_json::to_string_pretty(&result)?
+            ),
         }
 
         Ok(())

@@ -70,8 +70,10 @@ impl Cmd {
 
         let res = match self.output {
             InfoOutput::XdrBase64 => base64,
-            InfoOutput::Json => serde_json::to_string(&spec)?,
-            InfoOutput::JsonFormatted => serde_json::to_string_pretty(&spec)?,
+            InfoOutput::Json => soroban_spec_tools::terminal_json::to_string(&spec)?,
+            InfoOutput::JsonFormatted => {
+                soroban_spec_tools::terminal_json::to_string_pretty(&spec)?
+            }
             // soroban_spec_rust drops doc strings entirely (rustdocs can execute
             // code) and routes every spec name through `format_ident!`, which
             // rejects non-identifier bytes. If a future revision starts

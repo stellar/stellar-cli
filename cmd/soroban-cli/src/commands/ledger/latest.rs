@@ -43,8 +43,13 @@ impl Cmd {
                 println!("Protocol Version: {}", ledger.protocol_version);
                 println!("Hash: {}", ledger.id);
             }
-            OutputFormat::Json => println!("{}", serde_json::to_string(&ledger)?),
-            OutputFormat::JsonFormatted => println!("{}", serde_json::to_string_pretty(&ledger)?),
+            OutputFormat::Json => {
+                println!("{}", soroban_spec_tools::terminal_json::to_string(&ledger)?);
+            }
+            OutputFormat::JsonFormatted => println!(
+                "{}",
+                soroban_spec_tools::terminal_json::to_string_pretty(&ledger)?
+            ),
         }
 
         Ok(())

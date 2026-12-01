@@ -165,10 +165,20 @@ pub fn is_hex_string(s: &str) -> bool {
 }
 
 pub fn escape_control_characters(s: &str) -> String {
+    escape_control_characters_where(s, char::is_control)
+}
+
+/// Like [`escape_control_characters`], but keeps `\n` and `\t` so multi-line
+/// messages stay readable.
+pub fn escape_control_characters_keep_whitespace(s: &str) -> String {
+    escape_control_characters_where(s, |c| c.is_control() && c != '\n' && c != '\t')
+}
+
+fn escape_control_characters_where(s: &str, escape: impl Fn(char) -> bool) -> String {
     use std::fmt::Write as _;
     let mut result = String::with_capacity(s.len());
     for c in s.chars() {
-        if c.is_control() {
+        if escape(c) {
             let mut buf = [0u8; 4];
             for &byte in c.encode_utf8(&mut buf).as_bytes() {
                 write!(result, "\\x{byte:02x}").unwrap();

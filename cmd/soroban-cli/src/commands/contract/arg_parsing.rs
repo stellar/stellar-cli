@@ -539,13 +539,13 @@ pub fn output_to_string(
 ) -> Result<TxnResult<String>, Error> {
     let mut res_str = String::new();
     if let Some(output) = spec.find_function(function)?.outputs.first() {
-        res_str = spec
+        let value = spec
             .xdr_to_json(res, output)
             .map_err(|e| Error::CannotPrintResult {
                 result: res.clone(),
                 error: e,
-            })?
-            .to_string();
+            })?;
+        res_str = soroban_spec_tools::terminal_json::value_to_string(&value);
     }
     Ok(TxnResult::Res(res_str))
 }
