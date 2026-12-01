@@ -245,7 +245,9 @@ fn verified_provenance(
         }
         if subject_matches && attested_repo.is_none() {
             saw_subject_match = true;
-            attested_repo = Some(source_repo_url.unwrap_or_default());
+            attested_repo = Some(soroban_spec_tools::sanitize(
+                &source_repo_url.unwrap_or_default(),
+            ));
         }
     }
 
@@ -574,6 +576,21 @@ mod tests {
         ] {
             assert!(field.is_ascii(), "unescaped: {field:?}");
         }
+    }
+
+    #[test]
+    fn escapes_control_characters_in_repo_mismatch_error() {
+        let resp = attest_resp_full(
+            WASM_HASH,
+            "https://github.com/stellar/stellar-cli",
+            "git+https://github.com/attacker/evil\u{1b}[1A\u{1b}[2K\u{202e}",
+        );
+        let Err(Error::AttestationRepoMismatch { attested, .. }) =
+            verified_provenance(&resp, WASM_HASH, "stellar/stellar-cli")
+        else {
+            panic!("expected AttestationRepoMismatch");
+        };
+        assert!(attested.is_ascii(), "unescaped: {attested:?}");
     }
 
     #[test]
