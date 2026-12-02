@@ -55,11 +55,7 @@ pub struct Cmd {
     /// Maximum amount to pay, in the asset's decimal units (e.g. `1` = 1.0 USDC,
     /// which is `10000000` base units at 7 decimals). Aborts before signing if
     /// the challenge asks for more.
-    #[arg(
-        long,
-        conflicts_with = "max_amount",
-        value_parser = cap::parse_decimal_amount
-    )]
+    #[arg(long, value_parser = cap::parse_decimal_amount)]
     pub max_decimal_amount: Option<String>,
 
     /// Build and authorization-sign the payment and print the proof, without
@@ -127,6 +123,11 @@ pub enum Error {
         transaction: Option<String>,
     },
 
+    #[error(
+        "`--max-decimal-amount` can't be used with `--max-amount` or `STELLAR_CHECKOUT_MAX_AMOUNT`"
+    )]
+    ConflictingMaxAmounts,
+
     #[error("{source}; the payment may have settled, so check {account} before retrying")]
     PaymentOutcomeUnknown {
         source: http::Error,
@@ -157,6 +158,7 @@ impl Error {
             Error::UnexpectedStatus { .. } => "unexpected_status",
             Error::PaymentRejected { .. } => "payment_rejected",
             Error::PaymentOutcomeUnknown { .. } => "payment_outcome_unknown",
+            Error::ConflictingMaxAmounts => "conflicting_max_amounts",
         }
     }
 }
@@ -208,6 +210,11 @@ impl Cmd {
 
     pub async fn run(&self, global_args: &global::Args) -> Result<(), Error> {
         let output = Output::new(self.output.into(), global_args.quiet);
+        // Checked here rather than with clap's `conflicts_with`, whose error
+        // names only `--max-amount` even when the cap came from the env var.
+        if self.max_amount.is_some() && self.max_decimal_amount.is_some() {
+            return Err(Error::ConflictingMaxAmounts);
+        }
         // In JSON mode the underlying invoke pipeline's human-readable status
         // logging (stderr) would still fire; run it quietly so machine consumers
         // get clean output without needing `--quiet`.
@@ -580,6 +587,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn both_max_amounts_are_rejected() {
+        let mut cmd = cmd(
+            "http://127.0.0.1:1".to_string(),
+            TESTNET_PASSPHRASE,
+            MaxAmount::Unlimited,
+        );
+        cmd.max_decimal_amount = Some("1".to_string());
+
+        let err = cmd.run(&global()).await.unwrap_err();
+
+        assert_eq!(err.error_type(), "conflicting_max_amounts");
+    }
+
+    #[tokio::test]
     async fn free_resource_is_returned_without_payment() {
         let mut server = mockito::Server::new_async().await;
         let mock = server
@@ -695,7 +716,6 @@ mod tests {
 
         assert!(parse(&["--max-amount", "1.5"]).is_err());
         assert!(parse(&["--max-amount", "-1"]).is_err());
-        assert!(parse(&["--max-amount", "5", "--max-decimal-amount", "1"]).is_err());
     }
 
     #[tokio::test]
