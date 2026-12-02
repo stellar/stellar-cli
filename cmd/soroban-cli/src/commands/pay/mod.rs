@@ -120,6 +120,13 @@ pub enum Error {
 
     #[error("the payment was rejected (status {status}): {reason}")]
     PaymentRejected { status: u16, reason: String },
+
+    #[error("{source}; the payment may have settled, so check {account} before retrying")]
+    PaymentOutcomeUnknown {
+        source: http::Error,
+        /// The payer's explorer page when the network has one, else its address.
+        account: String,
+    },
 }
 
 impl Error {
@@ -137,6 +144,7 @@ impl Error {
             Error::Io(_) => "io",
             Error::UnexpectedStatus { .. } => "unexpected_status",
             Error::PaymentRejected { .. } => "payment_rejected",
+            Error::PaymentOutcomeUnknown { .. } => "payment_outcome_unknown",
         }
     }
 }
@@ -253,7 +261,15 @@ impl Cmd {
         // 6. Replay the request with the proof to settle and fetch the resource,
         //    sending it to the URL that asked for payment, after any redirects.
         output.readable(|print| print.globeln("Submitting payment…"));
-        let paid = http::get(&initial.url, Some(&payment_signature)).await?;
+        let paid = match http::get(&initial.url, Some(&payment_signature)).await {
+            Ok(paid) => paid,
+            Err(source) => {
+                let payer = config.source_account()?.to_string();
+                let account =
+                    crate::utils::explorer_url_for_account(&network, &payer).unwrap_or(payer);
+                return Err(Error::PaymentOutcomeUnknown { source, account });
+            }
+        };
         if !(200..300).contains(&paid.status) {
             let reason = challenge::rejection_reason(
                 paid.header(challenge::PAYMENT_RESPONSE_HEADER).as_deref(),
@@ -473,6 +489,21 @@ mod tests {
             settlement.and_then(|s| s.transaction).as_deref(),
             Some("abc")
         );
+    }
+
+    #[tokio::test]
+    async fn unreachable_paid_request_warns_the_payment_may_have_settled() {
+        let source = http::get("http://127.0.0.1:1", None).await.err().unwrap();
+        let err = Error::PaymentOutcomeUnknown {
+            source,
+            account: "https://stellar.expert/explorer/testnet/account/GABC".to_string(),
+        };
+
+        assert_eq!(err.error_type(), "payment_outcome_unknown");
+        assert!(err.to_string().ends_with(
+            "; the payment may have settled, so check \
+             https://stellar.expert/explorer/testnet/account/GABC before retrying"
+        ));
     }
 
     #[test]

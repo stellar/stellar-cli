@@ -26,6 +26,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long to wait for more data from the server before giving up. Large
 /// resources still download as long as data keeps arriving.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the whole request may take, body included, so a server that keeps
+/// trickling data can't hang the command.
+const TOTAL_TIMEOUT: Duration = Duration::from_secs(300);
 
 impl Error {
     /// Machine-readable discriminator for the JSON error envelope's `type` field.
@@ -78,7 +81,8 @@ impl Response {
 pub async fn get(url: &str, payment_signature: Option<&str>) -> Result<Response, Error> {
     let mut builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(READ_TIMEOUT);
+        .read_timeout(READ_TIMEOUT)
+        .timeout(TOTAL_TIMEOUT);
     if payment_signature.is_some() {
         builder = builder.redirect(same_origin_redirects());
     }
