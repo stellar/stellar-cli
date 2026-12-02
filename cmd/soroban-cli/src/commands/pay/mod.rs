@@ -1,4 +1,4 @@
-//! `stellar checkout <url>` — the x402 / MPP payment client.
+//! `stellar checkout <url>` — the x402 payment client.
 //!
 //! Fetches an x402-protected resource: on a `402 Payment Required` challenge it
 //! builds and authorization-signs a SEP-41 token transfer through the
