@@ -202,7 +202,7 @@ mod tests {
                 assert!(signer.get_public_key().is_ok());
             }
             Ok(None) => panic!("expected a ledger signer"),
-            Err(_) => {}
+            Err(e) => assert!(matches!(e, Error::Ledger(_)), "unexpected error: {e}"),
         }
     }
 
