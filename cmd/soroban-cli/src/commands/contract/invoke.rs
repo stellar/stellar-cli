@@ -572,9 +572,12 @@ impl Cmd {
                 "it must be a single contract call",
             ));
         };
-        if let Some(reason) =
-            crate::signer::validation::payment_authorization_violation(&op.host_function, &op.auth)
-        {
+        let payer = xdr::ScAddress::Account(config.source_account()?.account_id());
+        if let Some(reason) = crate::signer::validation::payment_authorization_violation(
+            &op.host_function,
+            &op.auth,
+            &payer,
+        ) {
             return Err(Error::UnsafePaymentAuthorization(reason));
         }
 
