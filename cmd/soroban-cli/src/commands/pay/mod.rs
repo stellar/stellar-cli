@@ -250,19 +250,17 @@ impl Cmd {
         }
 
         // 4. Build + simulate + authorization-sign the transfer into a proof.
-        let payload = payment::build_proof(
+        let transaction = payment::build_transfer(
             &config,
             asset,
             &req.pay_to,
             amount,
             req.max_timeout_seconds,
-            challenge.x402_version,
-            &accepted,
-            challenge.resource.as_ref(),
             quiet,
             no_cache,
         )
         .await?;
+        let payload = challenge.payment_payload(&accepted, &transaction);
         let payment_signature = challenge::encode_payment_signature(&payload)?;
 
         // 5. `--build-only`: emit the proof and stop before paying.

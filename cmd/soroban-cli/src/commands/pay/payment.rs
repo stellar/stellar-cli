@@ -6,8 +6,6 @@
 //! x402 payment proof. Reads the asset's `decimals` through the same pipeline so
 //! the spend cap can be enforced in display units.
 
-use serde_json::{json, Value};
-
 use crate::{
     commands::{contract::invoke, global, token::args::format_decimal},
     config::{self, UnresolvedMuxedAccount},
@@ -248,22 +246,17 @@ pub async fn read_decimals(
         })
 }
 
-/// Build, simulate, and authorization-sign the `transfer` and package it into the
-/// x402 payment proof. The chosen requirement (`accepted`) and `resource` are
-/// echoed back verbatim as the server sent them.
-#[allow(clippy::too_many_arguments)]
-pub async fn build_proof(
+/// Build, simulate, and authorization-sign the `transfer`, returning the
+/// base64-encoded transaction to carry in the x402 payment proof.
+pub async fn build_transfer(
     config: &config::Args,
     asset: stellar_strkey::Contract,
     pay_to: &str,
     amount: i128,
     max_timeout_seconds: u64,
-    x402_version: u32,
-    accepted: &Value,
-    resource: Option<&Value>,
     quiet: bool,
     no_cache: bool,
-) -> Result<Value, Error> {
+) -> Result<String, Error> {
     let max_timeout_seconds = payment_timeout(max_timeout_seconds);
     let network = config.get_network()?;
     let client = network.rpc_client()?;
@@ -295,17 +288,7 @@ pub async fn build_proof(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let transaction = encode_transaction(with_time_bounds(tx, now, max_timeout_seconds))?;
-
-    let mut payload = json!({
-        "x402Version": x402_version,
-        "payload": { "transaction": transaction },
-        "accepted": accepted,
-    });
-    if let Some(resource) = resource {
-        payload["resource"] = resource.clone();
-    }
-    Ok(payload)
+    encode_transaction(with_time_bounds(tx, now, max_timeout_seconds))
 }
 
 /// Turn a failed transfer simulation into an error naming the account at fault

@@ -95,6 +95,8 @@ pub struct Challenge {
     pub x402_version: u32,
     pub accepts: Vec<Value>,
     pub resource: Option<Value>,
+    /// Protocol extensions the server declared, echoed back in the payment proof.
+    pub extensions: Option<Value>,
     /// Why the server rejected a payment, on a `402` returned for a replayed request.
     pub error: Option<String>,
 }
@@ -202,10 +204,12 @@ impl Challenge {
             .cloned()
             .unwrap_or_default();
         let resource = value.get("resource").cloned();
+        let extensions = value.get("extensions").cloned();
         Ok(Self {
             x402_version,
             accepts,
             resource,
+            extensions,
             error: value
                 .get("error")
                 .and_then(Value::as_str)
@@ -247,6 +251,27 @@ impl Challenge {
                 offered.join(", ")
             },
         }))
+    }
+}
+
+impl Challenge {
+    /// The x402 payment proof carrying the signed `transaction`. The chosen
+    /// option (`accepted`), `resource`, and `extensions` are echoed back as the
+    /// server sent them.
+    #[must_use]
+    pub fn payment_payload(&self, accepted: &Value, transaction: &str) -> Value {
+        let mut payload = serde_json::json!({
+            "x402Version": self.x402_version,
+            "payload": { "transaction": transaction },
+            "accepted": accepted,
+        });
+        if let Some(resource) = &self.resource {
+            payload["resource"] = resource.clone();
+        }
+        if let Some(extensions) = &self.extensions {
+            payload["extensions"] = extensions.clone();
+        }
+        payload
     }
 }
 
@@ -347,6 +372,27 @@ mod tests {
         assert_eq!(challenge.x402_version, 2);
         assert_eq!(challenge.accepts.len(), 1);
         assert!(challenge.resource.is_some());
+    }
+
+    #[test]
+    fn payment_payload_echoes_the_challenge() {
+        let mut value = sample_challenge();
+        value["extensions"] = json!({ "bazaar": { "info": { "x": 1 } } });
+        let challenge = Challenge::from_value(value.clone()).unwrap();
+        let accepted = &value["accepts"][0];
+
+        let payload = challenge.payment_payload(accepted, "AAAA");
+
+        assert_eq!(
+            payload,
+            json!({
+                "x402Version": 2,
+                "payload": { "transaction": "AAAA" },
+                "accepted": accepted,
+                "resource": value["resource"],
+                "extensions": value["extensions"],
+            })
+        );
     }
 
     #[test]
