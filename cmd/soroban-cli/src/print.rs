@@ -101,6 +101,19 @@ macro_rules! create_print_functions {
             }
         }
     };
+    ($name:ident, $nameln:ident, $nameln_unescaped:ident, $icon:expr) => {
+        create_print_functions!($name, $nameln, $icon);
+
+        impl Print {
+            /// Like the escaping variant, but writes `message` as-is so CLI-added
+            /// colour codes survive. Escape any untrusted text in `message` first.
+            pub fn $nameln_unescaped<T: Display + Sized>(&self, message: T) {
+                if !self.quiet {
+                    eprintln!("{} {}", self.compute_emoji($icon), message);
+                }
+            }
+        }
+    };
 }
 
 fn escape_message<T: Display>(message: T) -> String {
@@ -133,12 +146,12 @@ create_print_functions!(link, linkln, "🔗");
 create_print_functions!(plus, plusln, "➕");
 create_print_functions!(save, saveln, "💾");
 create_print_functions!(search, searchln, "🔎");
-create_print_functions!(warn, warnln, "⚠️");
+create_print_functions!(warn, warnln, warnln_unescaped, "⚠️");
 create_print_functions!(exclaim, exclaimln, "❗️");
 create_print_functions!(arrow, arrowln, "➡️");
 create_print_functions!(log, logln, "📔");
 create_print_functions!(event, eventln, "📅");
-create_print_functions!(blank, blankln, "  ");
+create_print_functions!(blank, blankln, blankln_unescaped, "  ");
 create_print_functions!(gear, gearln, "⚙️");
 create_print_functions!(dir, dirln, "📁");
 
