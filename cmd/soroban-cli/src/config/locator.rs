@@ -656,25 +656,8 @@ impl Pwd for Args {
     }
 }
 
-/// How `enforce_hardened_tree` normalizes a file's owner bits (group/other are
-/// always stripped regardless).
-#[cfg(unix)]
-#[derive(Clone, Copy)]
-pub(crate) enum FileMode {
-    /// Force every file to exactly `0o600`. Used for config files, which are
-    /// data (never executable) and must stay owner-writable so the CLI can
-    /// rewrite them.
-    Exact,
-    /// Keep the owner's bits, including the execute bit, and only drop
-    /// group/other (a `0o644` file becomes `0o600`, a `0o755` becomes `0o700`).
-    /// Used for an extracted source tree, where a checked-in script a build
-    /// invokes must stay runnable.
-    #[cfg_attr(not(test), allow(dead_code))]
-    PreserveOwner,
-}
-
 /// Walk `root` recursively and strip all group/other access. Dirs are set to
-/// `0o700`; files are normalized per `file_mode` (see [`FileMode`]). Returns the
+/// `0o700`; files are set to `0o600`. Returns the
 /// dirs and files that were changed so callers can decide whether to surface a
 /// warning. Symlinks are skipped — mode bits aren't meaningful for them and
 /// `set_permissions` would follow them.
@@ -687,10 +670,7 @@ pub(crate) enum FileMode {
 /// created by the higher-level APIs.
 #[cfg(unix)]
 #[allow(clippy::unnecessary_wraps)]
-pub(crate) fn enforce_hardened_tree(
-    root: &Path,
-    file_mode: FileMode,
-) -> io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+pub(crate) fn enforce_hardened_tree(root: &Path) -> io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     use std::os::unix::fs::PermissionsExt;
     let mut changed_dirs = Vec::new();
     let mut changed_files = Vec::new();
@@ -714,17 +694,10 @@ pub(crate) fn enforce_hardened_tree(
                     stack.push(entry.path());
                 }
             }
-        } else {
-            let target = match file_mode {
-                FileMode::Exact => 0o600,
-                // Keep the owner's bits (notably execute) but drop group/other.
-                FileMode::PreserveOwner => current & 0o700,
-            };
-            if current != target
-                && std::fs::set_permissions(&p, std::fs::Permissions::from_mode(target)).is_ok()
-            {
-                changed_files.push(p);
-            }
+        } else if current != 0o600
+            && std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).is_ok()
+        {
+            changed_files.push(p);
         }
     }
     Ok((changed_dirs, changed_files))
@@ -734,7 +707,7 @@ pub(crate) fn enforce_hardened_tree(
 fn fix_config_permissions(root: std::path::PathBuf) {
     // Config files are data, never executable, and the CLI must be able to
     // rewrite them, so normalize each to exactly 0600.
-    let Ok((dirs, files)) = enforce_hardened_tree(&root, FileMode::Exact) else {
+    let Ok((dirs, files)) = enforce_hardened_tree(&root) else {
         return;
     };
 
