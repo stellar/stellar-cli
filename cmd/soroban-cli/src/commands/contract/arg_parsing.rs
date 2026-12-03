@@ -148,22 +148,16 @@ pub fn build_host_function_parameters_by_position(
         });
     }
 
+    // Address values are never promoted to signers here: callers (the
+    // `stellar token` commands) sign only as the source account, so a
+    // destination or counterparty identity in the keystore must not sign.
     let mut parsed_args = Vec::with_capacity(func.inputs.len());
-    let mut signers = Vec::<Signer>::new();
     for (input, value) in func.inputs.iter().zip(ordered_values.iter()) {
-        parse_positional_value(
-            input,
-            value,
-            &spec,
-            config,
-            &mut signers,
-            &mut parsed_args,
-            print,
-        )?;
+        parse_positional_value(input, value, &spec, config, &mut parsed_args, print)?;
     }
 
     let invoke_args = build_invoke_contract_args(contract_id, function_name, parsed_args)?;
-    Ok((function_name.to_string(), spec, invoke_args, signers))
+    Ok((function_name.to_string(), spec, invoke_args, Vec::new()))
 }
 
 pub fn build_constructor_parameters(
@@ -315,7 +309,20 @@ fn parse_single_argument(
             }
         };
 
-        parse_positional_value(input, &s, spec, config, signers, parsed_args, print)
+        // Collect a signer for top-level address args, so the alias-named
+        // identity can also sign the transaction. Alias-to-strkey resolution
+        // itself happens inside parse_argument_with_validation, which uniformly
+        // handles top-level and nested Address positions.
+        if matches!(
+            input.type_,
+            ScSpecTypeDef::Address | ScSpecTypeDef::MuxedAddress
+        ) {
+            if let Some(signer) = resolve_signer(s.trim_matches('"'), config) {
+                signers.push(signer);
+            }
+        }
+
+        parse_positional_value(input, &s, spec, config, parsed_args, print)
     } else if matches!(input.type_, ScSpecTypeDef::Option(_)) {
         parsed_args.push(ScVal::Void);
         Ok(())
@@ -339,34 +346,19 @@ fn parse_single_argument(
 }
 
 /// Parse a single already-extracted string `value` for `input` and push the
-/// resulting `ScVal`, collecting a signer for top-level `Address`/`MuxedAddress`
-/// positions. Shared by the flag-based path (`parse_single_argument`) and the
-/// by-position path so alias resolution, JSON validation, and signer collection
-/// stay identical across both.
+/// resulting `ScVal`. Shared by the flag-based path (`parse_single_argument`)
+/// and the by-position path so alias resolution and JSON validation stay
+/// identical across both. Signer collection is not done here: only the
+/// flag-based path promotes address args to signers.
 fn parse_positional_value(
     input: &stellar_xdr::ScSpecFunctionInputV0,
     value: &str,
     spec: &Spec,
     config: &config::Args,
-    signers: &mut Vec<Signer>,
     parsed_args: &mut Vec<ScVal>,
     print: &Print,
 ) -> Result<(), Error> {
     let name = sanitize(&input.name.to_utf8_string_lossy());
-
-    // Collect a signer up front for top-level address args, so the
-    // alias-named identity can also sign the transaction. Alias-to-strkey
-    // resolution itself happens inside parse_argument_with_validation,
-    // which uniformly handles top-level and nested Address positions.
-    if matches!(
-        input.type_,
-        ScSpecTypeDef::Address | ScSpecTypeDef::MuxedAddress
-    ) {
-        let trimmed = value.trim_matches('"');
-        if let Some(signer) = resolve_signer(trimmed, config) {
-            signers.push(signer);
-        }
-    }
 
     parsed_args.push(parse_argument_with_validation(
         &name,
@@ -1902,6 +1894,42 @@ mod tests {
             }
             Err(e) => panic!("expected arity mismatch, got {e:?}"),
             Ok(_) => panic!("expected arity mismatch, got Ok"),
+        }
+    }
+
+    #[test]
+    fn by_position_does_not_promote_stored_identities_to_signers() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = crate::config::Args::default();
+        config.locator.config_dir = Some(dir.path().to_path_buf());
+        let secret = crate::config::secret::Secret::from_seed(None).unwrap();
+        config.locator.write_identity("bob", &secret).unwrap();
+        let bob = format!("{}", secret.public_key(None).unwrap());
+        let spec_entries = function_spec(
+            "transfer",
+            &[
+                ("from", ScSpecTypeDef::Address),
+                ("to", ScSpecTypeDef::Address),
+                ("amount", ScSpecTypeDef::I128),
+            ],
+        );
+        let contract_id = stellar_strkey::Contract([0u8; 32]);
+
+        for to in [bob.clone(), "bob".to_string()] {
+            let values = vec![TEST_G_ADDRESS.to_string(), to, "1000".to_string()];
+
+            let (_function, _spec, _invoke_args, signers) =
+                build_host_function_parameters_by_position(
+                    &contract_id,
+                    "transfer",
+                    &values,
+                    &spec_entries,
+                    &config,
+                    &Print::new(false),
+                )
+                .unwrap();
+
+            assert!(signers.is_empty());
         }
     }
 
