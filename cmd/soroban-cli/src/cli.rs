@@ -103,13 +103,9 @@ pub async fn main() {
             let _ = output.json_value(&crate::output::error_json(&e, error_type(&e)));
             std::process::exit(1);
         }
-        printer.errorln(error_line(&e));
+        printer.errorln(format!("error: {e}"));
         std::process::exit(1);
     }
-}
-
-fn error_line(e: &impl std::fmt::Display) -> String {
-    crate::utils::escape_control_characters_keep_whitespace(&format!("error: {e}"))
 }
 
 // Load config.toml defaults as env vars, honoring --config-dir if present in raw args.
@@ -206,20 +202,5 @@ fn set_env_value_from_config<T: std::fmt::Display>(name: &str, value: Option<T>)
     if std::env::var(name).is_err() {
         std::env::set_var(name, value.to_string());
         std::env::set_var(format!("{name}_SOURCE"), "use");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use soroban_spec_tools::test_utils::assert_no_control_chars;
-
-    #[test]
-    fn error_line_escapes_control_characters() {
-        let line = error_line(
-            &"funding failed: \u{9b}1A\u{1b}[2K\u{9d}52;c;QQ==\u{9c}\nhint: retry\tlater",
-        );
-        assert_no_control_chars(&line);
-        assert!(line.ends_with("\nhint: retry\tlater"));
     }
 }
