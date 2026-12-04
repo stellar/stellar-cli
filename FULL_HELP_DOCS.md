@@ -1828,12 +1828,12 @@ Manage CLI configuration
 
 ###### **Subcommands:**
 
-- `migrate` — Migrate the local configuration to the global directory
+- `migrate` — ⚠️ Deprecated. Migrate the local configuration to the global directory
 - `dir` — Show the global configuration directory
 
 ## `stellar config migrate`
 
-Migrate the local configuration to the global directory
+⚠️ Deprecated. Migrate the local configuration to the global directory
 
 **Usage:** `stellar config migrate [OPTIONS]`
 
