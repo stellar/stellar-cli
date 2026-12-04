@@ -57,13 +57,13 @@ fn decode_arg(input: &str, opts: &RunOpts) -> Result<(), decode::Error> {
     // `S…` strkeys are decoded via `ed25519::PrivateKey` directly; the
     // Strkey enum intentionally excludes that variant.
     let json = if let Ok(k) = Strkey::from_str(input) {
-        serde_json::to_string_pretty(&Decoded(&k)).unwrap()
+        soroban_spec_tools::terminal_json::to_string_pretty(&Decoded(&k)).unwrap()
     } else {
         let pk = ed25519::PrivateKey::from_str(input).map_err(decode::Error::Decode)?;
         if !opts.quiet {
             warn_private_key();
         }
-        serde_json::to_string_pretty(&serde_json::json!({
+        soroban_spec_tools::terminal_json::to_string_pretty(&serde_json::json!({
             "private_key_ed25519": Decoded(Unredacted(&pk)),
         }))
         .unwrap()

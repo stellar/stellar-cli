@@ -52,7 +52,10 @@ impl Cmd {
                 global_args.quiet,
             )
             .await?;
-        println!("{}", serde_json::to_string_pretty(&response)?);
+        println!(
+            "{}",
+            soroban_spec_tools::terminal_json::to_string_pretty(&response)?
+        );
         Ok(())
     }
 

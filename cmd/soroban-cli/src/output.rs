@@ -15,6 +15,7 @@
 //! still buffer a redirected or piped stream, as usual.)
 
 use serde::Serialize;
+use soroban_spec_tools::terminal_json;
 
 use crate::print::Print;
 
@@ -131,8 +132,8 @@ impl Output {
     /// If `value` fails to serialize.
     pub fn json_value<T: Serialize>(&self, value: &T) -> Result<(), serde_json::Error> {
         match self.format {
-            Format::Json => println!("{}", serde_json::to_string(value)?),
-            Format::JsonFormatted => println!("{}", serde_json::to_string_pretty(value)?),
+            Format::Json => println!("{}", terminal_json::to_string(value)?),
+            Format::JsonFormatted => println!("{}", terminal_json::to_string_pretty(value)?),
             Format::Readable => {}
         }
         Ok(())

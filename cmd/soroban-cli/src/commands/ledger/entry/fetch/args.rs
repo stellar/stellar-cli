@@ -67,15 +67,18 @@ impl Args {
         match self.output {
             OutputFormat::Json => {
                 let resp = client.get_full_ledger_entries(&ledger_keys).await?;
-                println!("{}", serde_json::to_string(&resp)?);
+                println!("{}", soroban_spec_tools::terminal_json::to_string(&resp)?);
             }
             OutputFormat::Xdr => {
                 let resp = client.get_ledger_entries(&ledger_keys).await?;
-                println!("{}", serde_json::to_string(&resp)?);
+                println!("{}", soroban_spec_tools::terminal_json::to_string(&resp)?);
             }
             OutputFormat::JsonFormatted => {
                 let resp = client.get_full_ledger_entries(&ledger_keys).await?;
-                println!("{}", serde_json::to_string_pretty(&resp)?);
+                println!(
+                    "{}",
+                    soroban_spec_tools::terminal_json::to_string_pretty(&resp)?
+                );
             }
         }
 

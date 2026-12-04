@@ -34,7 +34,7 @@ impl Cmd {
         if let Some(ref meta) = resp.result_meta {
             match self.output {
                 args::OutputFormat::Json => {
-                    println!("{}", serde_json::to_string(&meta)?);
+                    println!("{}", soroban_spec_tools::terminal_json::to_string(&meta)?);
                 }
                 args::OutputFormat::Xdr => {
                     let meta_xdr = meta.to_xdr_base64(Limits::depth(XDR_DEPTH_LIMIT)).unwrap();
@@ -42,7 +42,10 @@ impl Cmd {
                 }
                 args::OutputFormat::JsonFormatted => {
                     args::Args::print_tx_summary(&resp);
-                    println!("{}", serde_json::to_string_pretty(&meta)?);
+                    println!(
+                        "{}",
+                        soroban_spec_tools::terminal_json::to_string_pretty(&meta)?
+                    );
                 }
             }
         }

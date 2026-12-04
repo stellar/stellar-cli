@@ -1,7 +1,7 @@
 use clap::Parser;
 use indexmap::IndexMap;
 use soroban_spec_tools::event::DecodedEvent;
-use soroban_spec_tools::{sanitize, Spec};
+use soroban_spec_tools::{sanitize, terminal_json, Spec};
 use std::collections::HashMap;
 use std::io;
 
@@ -221,14 +221,14 @@ impl Cmd {
                     if let Some(decoded) = decoded {
                         Self::print_decoded_event(&decoded, event, true)?;
                     } else {
-                        event.pretty_print()?;
+                        escaped_event(event).pretty_print()?;
                     }
                 }
                 OutputFormat::Plain => {
                     if let Some(decoded) = decoded {
                         Self::print_decoded_event(&decoded, event, false)?;
                     } else {
-                        println!("{event}");
+                        println!("{}", escaped_event(event));
                     }
                 }
                 OutputFormat::Json => {
@@ -246,7 +246,7 @@ impl Cmd {
                         };
                         println!(
                             "{}",
-                            serde_json::to_string(&with_metadata).map_err(|e| {
+                            terminal_json::to_string(&with_metadata).map_err(|e| {
                                 Error::InvalidJson {
                                     debug: format!("{with_metadata:#?}"),
                                     error: e,
@@ -256,7 +256,7 @@ impl Cmd {
                     } else {
                         println!(
                             "{}",
-                            serde_json::to_string(&event).map_err(|e| {
+                            terminal_json::to_string(&event).map_err(|e| {
                                 Error::InvalidJson {
                                     debug: format!("{event:#?}"),
                                     error: e,
@@ -266,7 +266,7 @@ impl Cmd {
                     }
                 }
                 OutputFormat::Raw => {
-                    event.pretty_print()?;
+                    escaped_event(event).pretty_print()?;
                 }
             }
         }
@@ -428,7 +428,7 @@ impl Cmd {
                 stdout.reset()?;
                 write!(stdout, ": ")?;
                 stdout.set_color(ColorSpec::new().set_fg(Some(Color::White)))?;
-                writeln!(stdout, "{value}")?;
+                writeln!(stdout, "{}", terminal_json::value_to_string(value))?;
                 stdout.reset()?;
             }
         }
@@ -520,6 +520,19 @@ impl Cmd {
     }
 }
 
+/// Escapes control characters in the text fields the RPC client prints as-is.
+fn escaped_event(event: &rpc::Event) -> rpc::Event {
+    use crate::utils::escape_control_characters as escape;
+    rpc::Event {
+        id: escape(&event.id),
+        event_type: escape(&event.event_type),
+        ledger_closed_at: escape(&event.ledger_closed_at),
+        contract_id: escape(&event.contract_id),
+        tx_hash: event.tx_hash.as_deref().map(escape),
+        ..event.clone()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -547,12 +560,24 @@ mod tests {
     fn evil_decoded() -> DecodedEvent {
         let mut params = IndexMap::new();
         params.insert("amount\x1b[31m".to_string(), json!(1000));
+        params.insert("memo".to_string(), json!("\u{9b}1A\u{9d}52;c;QQ==\u{9c}"));
         DecodedEvent {
             contract_id: "CACA\x1b[0m".to_string(),
             event_name: "\x1b[2J\x1b[Htransfer".to_string(),
             prefix_topics: vec!["\x1b[31mEVIL".into(), "topic2".into()],
             params,
         }
+    }
+
+    #[test]
+    fn escaped_event_strips_server_control_bytes() {
+        let mut event = evil_event();
+        event.contract_id = "CACA\u{9b}1A".into();
+        let e = escaped_event(&event);
+        assert_no_control_chars(&format!(
+            "{} {} {} {}",
+            e.id, e.event_type, e.ledger_closed_at, e.contract_id
+        ));
     }
 
     #[test]

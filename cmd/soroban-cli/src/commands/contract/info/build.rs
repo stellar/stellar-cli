@@ -56,7 +56,7 @@ pub enum Error {
 impl Cmd {
     pub async fn run(&self, global_args: &global::Args) -> Result<(), Error> {
         let print = Print::new(global_args.quiet);
-        print.warnln("\x1b[31mThis command displays information about the GitHub Actions run that attested to have built the wasm, and does not verify the source code. Please review the run, its workflow, and source code.\x1b[0m".to_string());
+        print.warnln_unescaped("\x1b[31mThis command displays information about the GitHub Actions run that attested to have built the wasm, and does not verify the source code. Please review the run, its workflow, and source code.\x1b[0m".to_string());
 
         let Fetched { contract, .. } = fetch(&self.common, &print).await?;
 
@@ -127,16 +127,16 @@ impl Cmd {
             .github
             .runner_environment
             .as_str();
-        print.blankln(format!(" \x1b[34mRepository:\x1b[0m {workflow_repo}"));
-        print.blankln(format!(" \x1b[34mRef:\x1b[0m        {workflow_ref}"));
-        print.blankln(format!(" \x1b[34mPath:\x1b[0m       {workflow_path}"));
-        print.blankln(format!(" \x1b[34mGit Commit:\x1b[0m {git_commit}"));
+        print.blankln_unescaped(format!(" \x1b[34mRepository:\x1b[0m {workflow_repo}"));
+        print.blankln_unescaped(format!(" \x1b[34mRef:\x1b[0m        {workflow_ref}"));
+        print.blankln_unescaped(format!(" \x1b[34mPath:\x1b[0m       {workflow_path}"));
+        print.blankln_unescaped(format!(" \x1b[34mGit Commit:\x1b[0m {git_commit}"));
         match runner_environment
         {
-            runner @ "github-hosted" => print.blankln(format!(" \x1b[34mRunner:\x1b[0m     {runner}")),
-            runner => print.warnln(format!(" \x1b[34mRunner:\x1b[0m     {runner} (runners not hosted by GitHub could have any configuration or environmental changes)")),
+            runner @ "github-hosted" => print.blankln_unescaped(format!(" \x1b[34mRunner:\x1b[0m     {runner}")),
+            runner => print.warnln_unescaped(format!(" \x1b[34mRunner:\x1b[0m     {runner} (runners not hosted by GitHub could have any configuration or environmental changes)")),
         }
-        print.blankln(format!(
+        print.blankln_unescaped(format!(
             " \x1b[34mRun:\x1b[0m        {}",
             payload.predicate.run_details.metadata.invocation_id
         ));
@@ -245,7 +245,9 @@ fn verified_provenance(
         }
         if subject_matches && attested_repo.is_none() {
             saw_subject_match = true;
-            attested_repo = Some(source_repo_url.unwrap_or_default());
+            attested_repo = Some(soroban_spec_tools::sanitize(
+                &source_repo_url.unwrap_or_default(),
+            ));
         }
     }
 
@@ -291,7 +293,15 @@ mod gh_attest_resp {
 
 mod gh_payload {
     use serde::Deserialize;
+    use serde::Deserializer;
     use serde::Serialize;
+
+    /// Attestation fields are author-written and printed to the terminal, so
+    /// escape them to keep them from rewriting the output.
+    fn escaped<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Ok(soroban_spec_tools::sanitize(&value))
+    }
 
     #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -339,9 +349,11 @@ mod gh_payload {
     #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct Workflow {
-        #[serde(rename = "ref")]
+        #[serde(rename = "ref", deserialize_with = "escaped")]
         pub ref_field: String,
+        #[serde(deserialize_with = "escaped")]
         pub repository: String,
+        #[serde(deserialize_with = "escaped")]
         pub path: String,
     }
 
@@ -354,7 +366,7 @@ mod gh_payload {
     #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct Github {
-        #[serde(rename = "runner_environment")]
+        #[serde(rename = "runner_environment", deserialize_with = "escaped")]
         pub runner_environment: String,
     }
 
@@ -368,6 +380,7 @@ mod gh_payload {
     #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct Digest {
+        #[serde(deserialize_with = "escaped")]
         pub git_commit: String,
     }
 
@@ -380,6 +393,7 @@ mod gh_payload {
     #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct Metadata {
+        #[serde(deserialize_with = "escaped")]
         pub invocation_id: String,
     }
 }
@@ -387,8 +401,8 @@ mod gh_payload {
 #[cfg(test)]
 mod tests {
     use super::{
-        extract_github_repo, gh_attest_resp, resolved_dependency_repo_url, verified_provenance,
-        Error,
+        extract_github_repo, gh_attest_resp, gh_payload, resolved_dependency_repo_url,
+        verified_provenance, Error,
     };
     use base64::Engine as _;
 
@@ -422,6 +436,7 @@ mod tests {
                 "runDetails": { "metadata": { "invocationId": "https://github.com/x/actions/runs/1" } },
             },
         });
+        #[allow(clippy::disallowed_methods)] // not printed to a terminal
         let encoded =
             base64::engine::general_purpose::STANDARD.encode(serde_json::to_vec(&payload).unwrap());
         serde_json::from_value(serde_json::json!({
@@ -530,6 +545,53 @@ mod tests {
             resolved_dependency_repo_url("https://github.com/owner/repo.git.git"),
             "https://github.com/owner/repo.git"
         );
+    }
+
+    #[test]
+    fn escapes_control_characters_in_displayed_fields() {
+        let evil = "\u{1b}[1A\u{1b}[2K\u{1b}]8;;https://evil\u{7}x\u{9b}2J\u{202e}\u{200b}";
+        let payload: gh_payload::Root = serde_json::from_value(serde_json::json!({
+            "predicateType": "https://slsa.dev/provenance/v1",
+            "predicate": {
+                "buildDefinition": {
+                    "externalParameters": {
+                        "workflow": { "ref": evil, "repository": evil, "path": evil }
+                    },
+                    "internalParameters": { "github": { "runner_environment": evil } },
+                    "resolvedDependencies": [{ "uri": "", "digest": { "gitCommit": evil } }],
+                },
+                "runDetails": { "metadata": { "invocationId": evil } },
+            },
+        }))
+        .unwrap();
+
+        let build = &payload.predicate.build_definition;
+        let workflow = &build.external_parameters.workflow;
+        for field in [
+            &workflow.ref_field,
+            &workflow.repository,
+            &workflow.path,
+            &build.internal_parameters.github.runner_environment,
+            &build.resolved_dependencies[0].digest.git_commit,
+            &payload.predicate.run_details.metadata.invocation_id,
+        ] {
+            assert!(field.is_ascii(), "unescaped: {field:?}");
+        }
+    }
+
+    #[test]
+    fn escapes_control_characters_in_repo_mismatch_error() {
+        let resp = attest_resp_full(
+            WASM_HASH,
+            "https://github.com/stellar/stellar-cli",
+            "git+https://github.com/attacker/evil\u{1b}[1A\u{1b}[2K\u{202e}",
+        );
+        let Err(Error::AttestationRepoMismatch { attested, .. }) =
+            verified_provenance(&resp, WASM_HASH, "stellar/stellar-cli")
+        else {
+            panic!("expected AttestationRepoMismatch");
+        };
+        assert!(attested.is_ascii(), "unescaped: {attested:?}");
     }
 
     #[test]

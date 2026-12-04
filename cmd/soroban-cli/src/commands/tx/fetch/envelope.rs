@@ -34,7 +34,10 @@ impl Cmd {
         if let Some(ref envelope) = resp.envelope {
             match self.output {
                 args::OutputFormat::Json => {
-                    println!("{}", serde_json::to_string(&envelope)?);
+                    println!(
+                        "{}",
+                        soroban_spec_tools::terminal_json::to_string(&envelope)?
+                    );
                 }
                 args::OutputFormat::Xdr => {
                     let envelope_xdr = envelope
@@ -44,7 +47,10 @@ impl Cmd {
                 }
                 args::OutputFormat::JsonFormatted => {
                     args::Args::print_tx_summary(&resp);
-                    println!("{}", serde_json::to_string_pretty(&envelope)?);
+                    println!(
+                        "{}",
+                        soroban_spec_tools::terminal_json::to_string_pretty(&envelope)?
+                    );
                 }
             }
         }

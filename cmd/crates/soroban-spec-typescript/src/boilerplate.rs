@@ -192,6 +192,7 @@ fn replace_package_json(root: &Path, contract_name: &str) -> std::io::Result<()>
         ));
     }
 
+    #[allow(clippy::disallowed_methods)] // not printed to a terminal
     let serialized = serde_json::to_string_pretty(&json).map_err(|e| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,

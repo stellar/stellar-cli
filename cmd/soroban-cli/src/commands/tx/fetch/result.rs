@@ -33,7 +33,7 @@ impl Cmd {
         if let Some(ref result) = resp.result {
             match self.output {
                 args::OutputFormat::Json => {
-                    println!("{}", serde_json::to_string(&result)?);
+                    println!("{}", soroban_spec_tools::terminal_json::to_string(&result)?);
                 }
                 args::OutputFormat::Xdr => {
                     let result_xdr = result
@@ -43,7 +43,10 @@ impl Cmd {
                 }
                 args::OutputFormat::JsonFormatted => {
                     args::Args::print_tx_summary(&resp);
-                    println!("{}", serde_json::to_string_pretty(&result)?);
+                    println!(
+                        "{}",
+                        soroban_spec_tools::terminal_json::to_string_pretty(&result)?
+                    );
                 }
             }
         }

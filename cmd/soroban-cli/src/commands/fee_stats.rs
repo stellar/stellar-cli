@@ -41,14 +41,23 @@ impl Cmd {
             OutputFormat::Text => {
                 println!(
                     "Max Soroban Inclusion Fee: {}",
-                    fee_stats.soroban_inclusion_fee.max
+                    crate::utils::escape_control_characters(&fee_stats.soroban_inclusion_fee.max)
                 );
-                println!("Max Inclusion Fee: {}", fee_stats.inclusion_fee.max);
+                println!(
+                    "Max Inclusion Fee: {}",
+                    crate::utils::escape_control_characters(&fee_stats.inclusion_fee.max)
+                );
                 println!("Latest Ledger: {}", fee_stats.latest_ledger);
             }
-            OutputFormat::Json => println!("{}", serde_json::to_string(&fee_stats)?),
+            OutputFormat::Json => println!(
+                "{}",
+                soroban_spec_tools::terminal_json::to_string(&fee_stats)?
+            ),
             OutputFormat::JsonFormatted => {
-                println!("{}", serde_json::to_string_pretty(&fee_stats)?);
+                println!(
+                    "{}",
+                    soroban_spec_tools::terminal_json::to_string_pretty(&fee_stats)?
+                );
             }
         }
 

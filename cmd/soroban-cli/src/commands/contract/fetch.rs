@@ -1,6 +1,6 @@
 use std::convert::Infallible;
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::{fmt::Debug, fs, io};
@@ -73,6 +73,8 @@ pub enum Error {
     InvalidWasmHash(String),
     #[error("must provide one of --wasm-hash, or --contract-id")]
     MissingArg,
+    #[error("refusing to write wasm to a terminal; use --out-file or redirect stdout")]
+    StdoutIsTerminal,
 }
 
 impl From<Infallible> for Error {
@@ -83,6 +85,9 @@ impl From<Infallible> for Error {
 
 impl Cmd {
     pub async fn run(&self) -> Result<(), Error> {
+        if self.out_file.is_none() && std::io::stdout().is_terminal() {
+            return Err(Error::StdoutIsTerminal);
+        }
         let bytes = self.get_bytes().await?;
         if let Some(out_file) = &self.out_file {
             if let Some(parent) = out_file.parent() {

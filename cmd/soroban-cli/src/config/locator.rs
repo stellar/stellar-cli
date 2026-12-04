@@ -533,6 +533,7 @@ impl Args {
         data.ids
             .insert(network_passphrase.into(), format!("{contract_id}"));
 
+        #[allow(clippy::disallowed_methods)] // not printed to a terminal
         let content = serde_json::to_string(&data)?;
         write_hardened_file(&path, content.as_bytes())?;
 
@@ -558,6 +559,7 @@ impl Args {
 
         data.ids.remove::<str>(network_passphrase);
 
+        #[allow(clippy::disallowed_methods)] // not printed to a terminal
         let content = serde_json::to_string(&data)?;
         write_hardened_file(&path, content.as_bytes())?;
         Ok(())

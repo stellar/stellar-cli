@@ -41,10 +41,18 @@ impl Cmd {
             OutputFormat::Text => {
                 println!("Sequence: {}", ledger.sequence);
                 println!("Protocol Version: {}", ledger.protocol_version);
-                println!("Hash: {}", ledger.id);
+                println!(
+                    "Hash: {}",
+                    crate::utils::escape_control_characters(&ledger.id)
+                );
             }
-            OutputFormat::Json => println!("{}", serde_json::to_string(&ledger)?),
-            OutputFormat::JsonFormatted => println!("{}", serde_json::to_string_pretty(&ledger)?),
+            OutputFormat::Json => {
+                println!("{}", soroban_spec_tools::terminal_json::to_string(&ledger)?);
+            }
+            OutputFormat::JsonFormatted => println!(
+                "{}",
+                soroban_spec_tools::terminal_json::to_string_pretty(&ledger)?
+            ),
         }
 
         Ok(())
