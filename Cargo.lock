@@ -4665,7 +4665,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.0",
 ]
 
 [[package]]
@@ -5354,9 +5354,9 @@ dependencies = [
 
 [[package]]
 name = "soroban-builtin-sdk-macros"
-version = "30.0.0"
+version = "30.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a8169a705af029de69847302b4e5487305e62b17d9940cb31dd17f20cbab1ec"
+checksum = "3bd91459be794a11fd6eafd7de96a117d0e94ec65f5ef8fc051d1e460d1a41de"
 dependencies = [
  "itertools 0.13.0",
  "proc-macro2",
@@ -5446,9 +5446,9 @@ dependencies = [
 
 [[package]]
 name = "soroban-env-common"
-version = "30.0.0"
+version = "30.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64b509d5fdbbf7a8061fb42f92ea62798b1e8ae7c6f007f36474578a4ac31938"
+checksum = "bc5edacd04539c3fa4190d3edd8b525be5693ccf743020db5b48b2aec34ed972"
 dependencies = [
  "arbitrary",
  "crate-git-revision",
@@ -5465,9 +5465,9 @@ dependencies = [
 
 [[package]]
 name = "soroban-env-guest"
-version = "30.0.0"
+version = "30.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e5393af3795dee8e89ea76065b7d924ea8b6b58ea35dd071909aacdd66191ec"
+checksum = "729211de769339f49fc8026426d3b7ee5482a9ca39f75c9c1906dbbb77e06afa"
 dependencies = [
  "soroban-env-common",
  "static_assertions",
@@ -5475,9 +5475,9 @@ dependencies = [
 
 [[package]]
 name = "soroban-env-host"
-version = "30.0.0"
+version = "30.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "136f5fa76934f7ad340b57c038ed5da5574a028bedff4ae55bbaf5e3d77fd1dc"
+checksum = "e361f8e5c2fab8dd3a9e268330fbf1056555ee2df9016def15f69ef0089aebf9"
 dependencies = [
  "ark-bls12-381",
  "ark-bn254",
@@ -5513,9 +5513,9 @@ dependencies = [
 
 [[package]]
 name = "soroban-env-macros"
-version = "30.0.0"
+version = "30.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d3bd3ac123246c3cf1b28a01003b99684e7eaf00ec569ee5e420fe04715b73c"
+checksum = "cca05a643268799e7022eb693bd13d8d604dc2c2ff5f416b908b2e32b4504bfe"
 dependencies = [
  "itertools 0.13.0",
  "proc-macro2",
@@ -5532,9 +5532,9 @@ version = "30.0.1"
 
 [[package]]
 name = "soroban-ledger-snapshot"
-version = "30.0.0-rc.1"
+version = "30.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a506854fecebeb5e8f76ffa176da14976e8cdfd5bf2b0e2751b538ffbbad901d"
+checksum = "b5367bacca306345a0a2ad2b64f52862ac11f94fd1a51ea889c3f3aec3e9b8d1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5546,9 +5546,9 @@ dependencies = [
 
 [[package]]
 name = "soroban-meta"
-version = "30.0.0-rc.1"
+version = "30.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19436c4ea582edf3872e8b0bbfd6aa10dac2f8a0fbe38d3f257b5ab31b78f605"
+checksum = "3cde104af3149c6a19b07c9a2ecba4c3e0747c965e248ffcee838c763fe97c45"
 dependencies = [
  "stellar-xdr",
  "thiserror 1.0.69",
@@ -5557,9 +5557,9 @@ dependencies = [
 
 [[package]]
 name = "soroban-sdk"
-version = "30.0.0-rc.1"
+version = "30.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2bca25dc9f383fc39b7f9e5fd0959fd36e1169c79c068ae68355ae3eef64d87"
+checksum = "80af0935fffbfbc58a2ea9ff69ad2922fbc7f5253748f5d8b00803837d6c0bc5"
 dependencies = [
  "arbitrary",
  "bytes-lit",
@@ -5584,9 +5584,9 @@ dependencies = [
 
 [[package]]
 name = "soroban-sdk-macros"
-version = "30.0.0-rc.1"
+version = "30.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb5e96693af1b38c0402aeae91313f315986a259cb16392362b78f18cb863ce1"
+checksum = "e9c86878bfeec9644a79a108bb19ea47b78454fba15fc80b9139eb3a2c97da8e"
 dependencies = [
  "darling 0.20.11",
  "heck 0.5.0",
@@ -5604,9 +5604,9 @@ dependencies = [
 
 [[package]]
 name = "soroban-spec"
-version = "30.0.0-rc.1"
+version = "30.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b301fc1006c34f9d713960c5fd9d74490824ef3aa4b8eca27e780509e8324c5"
+checksum = "41b3a65a9bc1f459a3a3d7fa49b527ebeee4d56b9b3ae810b702afda7db529a1"
 dependencies = [
  "base64 0.22.1",
  "stellar-xdr",
@@ -5616,9 +5616,9 @@ dependencies = [
 
 [[package]]
 name = "soroban-spec-rust"
-version = "30.0.0-rc.1"
+version = "30.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d01ab7a00893da249a4eb9e7be4dcd72aa722d51b98582391a3404542f50de63"
+checksum = "a17cdc378fbcadeb33db717f4704e1a033dc30ce63506ba23980ca2e08347359"
 dependencies = [
  "prettyplease",
  "proc-macro2",
@@ -5709,18 +5709,18 @@ dependencies = [
 
 [[package]]
 name = "soroban-token-sdk"
-version = "30.0.0-rc.1"
+version = "30.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7bce1b09532e94f56492e2a0033de786d85e4fdccf6e53cb7befb3d8f45c0e9f"
+checksum = "e2986fc733093967b358c42f2dec244c30eda4ff6eae81e586f3d5aa4f56161f"
 dependencies = [
  "soroban-sdk",
 ]
 
 [[package]]
 name = "soroban-token-spec"
-version = "30.0.0-rc.1"
+version = "30.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21e1fb62f5fe48b5f8d74580ac9a0baa528f2c8ea453efde1e37234772a37f34"
+checksum = "72cf02e800f4f52693f82c5ee02744ffa70439a3b296b68ccf6917c902f453e2"
 dependencies = [
  "soroban-sdk",
  "soroban-spec",
@@ -5786,9 +5786,9 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stellar-asset-spec"
-version = "30.0.0-rc.1"
+version = "30.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ffa0d78cdd29366ea91e62c0cccc2a52b60bad376bec0463bf3116f78686684d"
+checksum = "cf4ae51dbe0d158fd5eec6b128782cfdc1b8c916ec693f74195d993c4cce54e6"
 dependencies = [
  "soroban-sdk",
  "soroban-spec",
