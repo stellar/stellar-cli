@@ -56,7 +56,7 @@ pub enum Error {
 impl Cmd {
     pub async fn run(&self, global_args: &global::Args) -> Result<(), Error> {
         let print = Print::new(global_args.quiet);
-        print.warnln("\x1b[31mThis command displays information about the GitHub Actions run that attested to have built the wasm, and does not verify the source code. Please review the run, its workflow, and source code.\x1b[0m".to_string());
+        print.warnln_unescaped("\x1b[31mThis command displays information about the GitHub Actions run that attested to have built the wasm, and does not verify the source code. Please review the run, its workflow, and source code.\x1b[0m".to_string());
 
         let Fetched { contract, .. } = fetch(&self.common, &print).await?;
 
@@ -127,16 +127,16 @@ impl Cmd {
             .github
             .runner_environment
             .as_str();
-        print.blankln(format!(" \x1b[34mRepository:\x1b[0m {workflow_repo}"));
-        print.blankln(format!(" \x1b[34mRef:\x1b[0m        {workflow_ref}"));
-        print.blankln(format!(" \x1b[34mPath:\x1b[0m       {workflow_path}"));
-        print.blankln(format!(" \x1b[34mGit Commit:\x1b[0m {git_commit}"));
+        print.blankln_unescaped(format!(" \x1b[34mRepository:\x1b[0m {workflow_repo}"));
+        print.blankln_unescaped(format!(" \x1b[34mRef:\x1b[0m        {workflow_ref}"));
+        print.blankln_unescaped(format!(" \x1b[34mPath:\x1b[0m       {workflow_path}"));
+        print.blankln_unescaped(format!(" \x1b[34mGit Commit:\x1b[0m {git_commit}"));
         match runner_environment
         {
-            runner @ "github-hosted" => print.blankln(format!(" \x1b[34mRunner:\x1b[0m     {runner}")),
-            runner => print.warnln(format!(" \x1b[34mRunner:\x1b[0m     {runner} (runners not hosted by GitHub could have any configuration or environmental changes)")),
+            runner @ "github-hosted" => print.blankln_unescaped(format!(" \x1b[34mRunner:\x1b[0m     {runner}")),
+            runner => print.warnln_unescaped(format!(" \x1b[34mRunner:\x1b[0m     {runner} (runners not hosted by GitHub could have any configuration or environmental changes)")),
         }
-        print.blankln(format!(
+        print.blankln_unescaped(format!(
             " \x1b[34mRun:\x1b[0m        {}",
             payload.predicate.run_details.metadata.invocation_id
         ));
@@ -436,6 +436,7 @@ mod tests {
                 "runDetails": { "metadata": { "invocationId": "https://github.com/x/actions/runs/1" } },
             },
         });
+        #[allow(clippy::disallowed_methods)] // not printed to a terminal
         let encoded =
             base64::engine::general_purpose::STANDARD.encode(serde_json::to_vec(&payload).unwrap());
         serde_json::from_value(serde_json::json!({

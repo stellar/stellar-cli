@@ -91,35 +91,54 @@ impl Cmd {
                 println!("----------------------------------------------------\n");
                 for ledger in result.ledgers.clone() {
                     println!("Ledger Sequence: {}", ledger.sequence);
-                    println!("Hash: {}", ledger.hash);
-                    println!("Close Time: {}", ledger.ledger_close_time);
+                    println!(
+                        "Hash: {}",
+                        crate::utils::escape_control_characters(&ledger.hash)
+                    );
+                    println!(
+                        "Close Time: {}",
+                        crate::utils::escape_control_characters(&ledger.ledger_close_time)
+                    );
                     match self.xdr_format {
                         XdrFormat::Json => {
                             println!(
                                 "Header: {}",
-                                serde_json::to_string_pretty(&ledger.header_json)?
+                                soroban_spec_tools::terminal_json::to_string_pretty(
+                                    &ledger.header_json
+                                )?
                             );
                             println!(
                                 "MetaData: {}",
-                                serde_json::to_string_pretty(&ledger.metadata_json)?
+                                soroban_spec_tools::terminal_json::to_string_pretty(
+                                    &ledger.metadata_json
+                                )?
                             );
                         }
                         XdrFormat::Xdr => {
                             println!(
                                 "Header: {}",
-                                serde_json::to_string_pretty(&ledger.header_xdr)?
+                                soroban_spec_tools::terminal_json::to_string_pretty(
+                                    &ledger.header_xdr
+                                )?
                             );
                             println!(
                                 "MetaData: {}",
-                                serde_json::to_string_pretty(&ledger.metadata_xdr)?
+                                soroban_spec_tools::terminal_json::to_string_pretty(
+                                    &ledger.metadata_xdr
+                                )?
                             );
                         }
                     }
                     println!("----------------------------------------------------\n");
                 }
             }
-            OutputFormat::Json => println!("{}", serde_json::to_string(&result)?),
-            OutputFormat::JsonFormatted => println!("{}", serde_json::to_string_pretty(&result)?),
+            OutputFormat::Json => {
+                println!("{}", soroban_spec_tools::terminal_json::to_string(&result)?);
+            }
+            OutputFormat::JsonFormatted => println!(
+                "{}",
+                soroban_spec_tools::terminal_json::to_string_pretty(&result)?
+            ),
         }
 
         Ok(())

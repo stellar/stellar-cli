@@ -70,7 +70,7 @@ impl Args {
         let status = if tx.status == "SUCCESS" {
             green(&tx.status)
         } else {
-            red(&tx.status)
+            red(&crate::utils::escape_control_characters(&tx.status))
         };
         println!("Transaction Status: {status}");
         if let Some(ledger) = tx.ledger {

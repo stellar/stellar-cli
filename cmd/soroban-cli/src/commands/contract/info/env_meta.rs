@@ -57,8 +57,10 @@ impl Cmd {
 
         let res = match self.output {
             MetasInfoOutput::XdrBase64 => env_meta_base64,
-            MetasInfoOutput::Json => serde_json::to_string(&spec.env_meta)?,
-            MetasInfoOutput::JsonFormatted => serde_json::to_string_pretty(&spec.env_meta)?,
+            MetasInfoOutput::Json => soroban_spec_tools::terminal_json::to_string(&spec.env_meta)?,
+            MetasInfoOutput::JsonFormatted => {
+                soroban_spec_tools::terminal_json::to_string_pretty(&spec.env_meta)?
+            }
             MetasInfoOutput::Text => {
                 let mut meta_str = "Contract env-meta:\n".to_string();
                 for env_meta_entry in &spec.env_meta {

@@ -135,6 +135,8 @@ pub enum Error {
     #[error("renaming temporary downloaded file to final destination: {0}")]
     RenameDownloadFile(io::Error),
 
+    #[error("history archive lists an invalid bucket hash")]
+    InvalidBucketName,
     #[error("getting bucket directory: {0}")]
     GetBucketDir(data::Error),
 
@@ -709,12 +711,21 @@ fn validate_bucket_hash(cache_path: &PathBuf, expected_hash: &str) -> Result<(),
     Ok(())
 }
 
+fn validate_bucket_name(bucket: &str) -> Result<(), Error> {
+    if bucket.len() == 64 && bucket.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(Error::InvalidBucketName)
+    }
+}
+
 async fn cache_bucket(
     print: &print::Print,
     archive_url: &Url,
     bucket_index: usize,
     bucket: &str,
 ) -> Result<PathBuf, Error> {
+    validate_bucket_name(bucket)?;
     let bucket_dir = data::bucket_dir().map_err(Error::GetBucketDir)?;
     let cache_path = bucket_dir.join(format!("bucket-{bucket}.xdr"));
 
@@ -804,6 +815,20 @@ struct HistoryBucket {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn validate_bucket_name_accepts_only_hashes() {
+        assert!(validate_bucket_name(&"ab".repeat(32)).is_ok());
+        for bad in [
+            "",
+            "abc",
+            &"ab".repeat(31),
+            &format!("{}\u{1b}]52", "ab".repeat(31)),
+            &"zz".repeat(32),
+        ] {
+            assert!(validate_bucket_name(bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[tokio::test]
     async fn test_copy_with_limit_under_limit() {

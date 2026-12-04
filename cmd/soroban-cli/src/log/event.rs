@@ -1,5 +1,5 @@
 use soroban_spec_tools::event::DecodedEvent;
-use soroban_spec_tools::{sanitize, Spec};
+use soroban_spec_tools::{sanitize, terminal_json, Spec};
 use tracing::debug;
 
 use crate::utils::XDR_DEPTH_LIMIT;
@@ -12,7 +12,7 @@ fn format_decoded_event(decoded: &DecodedEvent, status: &str) -> String {
     let params_str = decoded
         .params
         .iter()
-        .map(|(k, v)| format!("{}: {v}", sanitize(k)))
+        .map(|(k, v)| format!("{}: {}", sanitize(k), terminal_json::value_to_string(v)))
         .collect::<Vec<_>>()
         .join(", ");
 
@@ -39,7 +39,7 @@ fn format_decoded_event(decoded: &DecodedEvent, status: &str) -> String {
 
 pub fn all(events: &[DiagnosticEvent]) {
     for (index, event) in events.iter().enumerate() {
-        let json = serde_json::to_string(event).unwrap();
+        let json = soroban_spec_tools::terminal_json::to_string(event).unwrap();
         let xdr = event
             .to_xdr_base64(xdr::Limits::depth(XDR_DEPTH_LIMIT))
             .unwrap();
@@ -98,8 +98,8 @@ pub fn contract_with_spec(events: &[DiagnosticEvent], print: &Print, spec: Optio
                 }
 
                 // Fallback to raw format
-                let topics_json = serde_json::to_string(&topics).unwrap();
-                let data_json = serde_json::to_string(&data).unwrap();
+                let topics_json = soroban_spec_tools::terminal_json::to_string(&topics).unwrap();
+                let data_json = soroban_spec_tools::terminal_json::to_string(&data).unwrap();
                 print.eventln(format!(
                     "{contract_id} - {status} - Event: {topics_json} = {data_json}"
                 ));
@@ -122,7 +122,7 @@ pub fn contract_with_spec(events: &[DiagnosticEvent], print: &Print, spec: Optio
                     "Failure"
                 };
 
-                let data = serde_json::to_string(&data).unwrap();
+                let data = soroban_spec_tools::terminal_json::to_string(&data).unwrap();
                 print.logln(format!("{contract_id} - {status} - Log: {data}"));
             }
 
@@ -137,8 +137,8 @@ pub fn contract_with_spec(events: &[DiagnosticEvent], print: &Print, spec: Optio
 /// message payload. Both are serialized as JSON, which escapes any control
 /// bytes present in the payload.
 fn format_error_event(topics: &[xdr::ScVal], data: &xdr::ScVal) -> String {
-    let topics_json = serde_json::to_string(topics).unwrap();
-    let data_json = serde_json::to_string(data).unwrap();
+    let topics_json = soroban_spec_tools::terminal_json::to_string(topics).unwrap();
+    let data_json = soroban_spec_tools::terminal_json::to_string(data).unwrap();
     format!("Error event: {topics_json} = {data_json}")
 }
 
@@ -218,7 +218,7 @@ fn describe_value(value: &xdr::ScVal) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        other => serde_json::to_string(other).unwrap_or_default(),
+        other => soroban_spec_tools::terminal_json::to_string(other).unwrap_or_default(),
     }
 }
 
@@ -261,6 +261,7 @@ mod tests {
     fn format_decoded_event_strips_attacker_control_bytes() {
         let mut params = IndexMap::new();
         params.insert("amount\x1b[31m".to_string(), json!(1000));
+        params.insert("memo".to_string(), json!("\u{9b}1A\u{9d}52;c;QQ==\u{9c}"));
         let decoded = DecodedEvent {
             contract_id: "CACA".to_string(),
             event_name: "\x1b[2J\x1b[Htransfer".to_string(),

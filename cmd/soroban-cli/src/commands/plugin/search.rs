@@ -52,11 +52,19 @@ impl Cmd {
         for item in search.items {
             println!();
             stdout.set_color(ColorSpec::new().set_fg(Some(Color::Blue)))?;
-            writeln!(&mut stdout, "  {}", item.full_name)?;
+            writeln!(
+                &mut stdout,
+                "  {}",
+                crate::utils::escape_control_characters(&item.full_name)
+            )?;
             stdout.reset()?;
 
             if let Some(description) = item.description {
-                writeln!(&mut stdout, "  {description}")?;
+                writeln!(
+                    &mut stdout,
+                    "  {}",
+                    crate::utils::escape_control_characters(&description)
+                )?;
             }
 
             print.blankln(item.html_url.clone());

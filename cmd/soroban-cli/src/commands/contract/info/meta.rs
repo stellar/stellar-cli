@@ -50,8 +50,10 @@ impl Cmd {
 
         let res = match self.output {
             MetasInfoOutput::XdrBase64 => meta_base64,
-            MetasInfoOutput::Json => serde_json::to_string(&spec.meta)?,
-            MetasInfoOutput::JsonFormatted => serde_json::to_string_pretty(&spec.meta)?,
+            MetasInfoOutput::Json => soroban_spec_tools::terminal_json::to_string(&spec.meta)?,
+            MetasInfoOutput::JsonFormatted => {
+                soroban_spec_tools::terminal_json::to_string_pretty(&spec.meta)?
+            }
             MetasInfoOutput::Text => {
                 let mut meta_str = "Contract meta:\n".to_string();
 

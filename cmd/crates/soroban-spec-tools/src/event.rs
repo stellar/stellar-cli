@@ -698,6 +698,7 @@ mod tests {
             params,
         };
 
+        #[allow(clippy::disallowed_methods)] // not printed to a terminal
         let json_str = serde_json::to_string(&decoded).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
 

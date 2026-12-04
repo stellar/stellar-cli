@@ -51,10 +51,13 @@ impl Cmd {
             }
             EventsOutputFormat::JsonFormatted => {
                 args::Args::print_tx_summary(&resp);
-                println!("{}", serde_json::to_string_pretty(&events)?);
+                println!(
+                    "{}",
+                    soroban_spec_tools::terminal_json::to_string_pretty(&events)?
+                );
             }
             EventsOutputFormat::Json => {
-                println!("{}", serde_json::to_string(&events)?);
+                println!("{}", soroban_spec_tools::terminal_json::to_string(&events)?);
             }
         }
         Ok(())

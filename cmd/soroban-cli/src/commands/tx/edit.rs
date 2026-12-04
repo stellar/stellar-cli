@@ -153,6 +153,7 @@ where
     let tx = T::from_xdr_base64(xdr_string, stellar_xdr::Limits::depth(XDR_DEPTH_LIMIT))?;
     let mut schema: serde_json::Value = serde_json::to_value(tx)?;
     schema["$schema"] = json!(schema_url());
+    #[allow(clippy::disallowed_methods)] // not printed to a terminal
     let json = serde_json::to_string_pretty(&schema)?;
 
     Ok(json)
@@ -168,6 +169,7 @@ where
         obj.remove("$schema");
     }
 
+    #[allow(clippy::disallowed_methods)] // not printed to a terminal
     let json_string = serde_json::to_string(&schema)?;
 
     let value: T = serde_json::from_str(json_string.as_str())?;

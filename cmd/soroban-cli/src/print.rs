@@ -20,14 +20,14 @@ impl Print {
     /// Print message to stderr if not in quiet mode
     pub fn print<T: Display + Sized>(&self, message: T) {
         if !self.quiet {
-            eprint!("{message}");
+            eprint!("{}", escape_message(message));
         }
     }
 
     /// Print message with newline to stderr if not in quiet mode.
     pub fn println<T: Display + Sized>(&self, message: T) {
         if !self.quiet {
-            eprintln!("{message}");
+            eprintln!("{}", escape_message(message));
         }
     }
 
@@ -90,17 +90,34 @@ macro_rules! create_print_functions {
         impl Print {
             pub fn $name<T: Display + Sized>(&self, message: T) {
                 if !self.quiet {
-                    eprint!("{} {}", self.compute_emoji($icon), message);
+                    eprint!("{} {}", self.compute_emoji($icon), escape_message(message));
                 }
             }
 
             pub fn $nameln<T: Display + Sized>(&self, message: T) {
+                if !self.quiet {
+                    eprintln!("{} {}", self.compute_emoji($icon), escape_message(message));
+                }
+            }
+        }
+    };
+    ($name:ident, $nameln:ident, $nameln_unescaped:ident, $icon:expr) => {
+        create_print_functions!($name, $nameln, $icon);
+
+        impl Print {
+            /// Like the escaping variant, but writes `message` as-is so CLI-added
+            /// colour codes survive. Escape any untrusted text in `message` first.
+            pub fn $nameln_unescaped<T: Display + Sized>(&self, message: T) {
                 if !self.quiet {
                     eprintln!("{} {}", self.compute_emoji($icon), message);
                 }
             }
         }
     };
+}
+
+fn escape_message<T: Display>(message: T) -> String {
+    crate::utils::escape_control_characters_keep_whitespace(&message.to_string())
 }
 
 /// Format a number with the appropriate number of decimals, trimming trailing zeros.
@@ -129,18 +146,26 @@ create_print_functions!(link, linkln, "🔗");
 create_print_functions!(plus, plusln, "➕");
 create_print_functions!(save, saveln, "💾");
 create_print_functions!(search, searchln, "🔎");
-create_print_functions!(warn, warnln, "⚠️");
+create_print_functions!(warn, warnln, warnln_unescaped, "⚠️");
 create_print_functions!(exclaim, exclaimln, "❗️");
 create_print_functions!(arrow, arrowln, "➡️");
 create_print_functions!(log, logln, "📔");
 create_print_functions!(event, eventln, "📅");
-create_print_functions!(blank, blankln, "  ");
+create_print_functions!(blank, blankln, blankln_unescaped, "  ");
 create_print_functions!(gear, gearln, "⚙️");
 create_print_functions!(dir, dirln, "📁");
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soroban_spec_tools::test_utils::assert_no_control_chars;
+
+    #[test]
+    fn escape_message_escapes_control_characters() {
+        let message = escape_message("ok\u{9b}1A\u{1b}[2K\r\nnext\tline");
+        assert_no_control_chars(&message);
+        assert!(message.ends_with("\nnext\tline"));
+    }
 
     #[test]
     #[allow(clippy::unreadable_literal)]

@@ -60,6 +60,7 @@ impl UpgradeCheck {
             .join(FILE_NAME);
 
         let path = locator::ensure_directory(path)?;
+        #[allow(clippy::disallowed_methods)] // not printed to a terminal
         let data = serde_json::to_string(self).map_err(|_| locator::Error::ConfigSerialization)?;
         locator::write_hardened_file(&path, data.as_bytes())
             .map_err(|error| locator::Error::UpgradeCheckWriteFailed { path, error })
