@@ -656,11 +656,15 @@ impl Pwd for Args {
     }
 }
 
-/// Walk `root` recursively and strip all group/other access. Dirs are set to
-/// `0o700`; files are set to `0o600`. Returns the
-/// dirs and files that were changed so callers can decide whether to surface a
-/// warning. Symlinks are skipped — mode bits aren't meaningful for them and
-/// `set_permissions` would follow them.
+/// Walk `root` recursively and force every entry to an exact owner-only mode:
+/// dirs to `0o700` and files to `0o600`. This strips all group/other access,
+/// and also rewrites the owner bits of files: it clears the owner execute bit
+/// and adds owner write, so it is only suitable for trees of data files (such
+/// as config), not trees containing scripts that must stay executable or files
+/// meant to stay read-only. Returns the dirs and files that were changed so
+/// callers can decide whether to surface a warning. Symlinks are skipped —
+/// mode bits aren't meaningful for them and `set_permissions` would follow
+/// them.
 ///
 /// Best-effort: an entry whose `chmod` fails is skipped and traversal continues,
 /// so one unfixable file can't leave the rest of the tree group/other-readable.
@@ -1291,6 +1295,54 @@ mod tests {
             "identity directory should be owner-only (0700), got {:o}",
             perms.mode() & 0o777
         );
+    }
+
+    #[test]
+    fn enforce_hardened_tree_sets_exact_modes_recursively_and_skips_symlinks() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::symlink_metadata(p).unwrap().permissions().mode() & 0o777;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let nested = root.join("a").join("b");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(root.join("a"), std::fs::Permissions::from_mode(0o750)).unwrap();
+        std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o775)).unwrap();
+
+        let exec = root.join("script.sh");
+        std::fs::write(&exec, "").unwrap();
+        std::fs::set_permissions(&exec, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let read_only = nested.join("ro.toml");
+        std::fs::write(&read_only, "").unwrap();
+        std::fs::set_permissions(&read_only, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let already = nested.join("ok.toml");
+        std::fs::write(&already, "").unwrap();
+        std::fs::set_permissions(&already, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        // A symlink pointing outside the tree must not be followed.
+        let outside = dir.path().join("outside.toml");
+        std::fs::write(&outside, "").unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::os::unix::fs::symlink(&outside, nested.join("link.toml")).unwrap();
+
+        let (dirs, files) = enforce_hardened_tree(&root).unwrap();
+
+        for d in [&root, &root.join("a"), &nested] {
+            assert_eq!(mode(d), 0o700, "{}", d.display());
+        }
+        // The owner execute bit is cleared and owner write is added.
+        assert_eq!(mode(&exec), 0o600);
+        assert_eq!(mode(&read_only), 0o600);
+        assert_eq!(mode(&already), 0o600);
+        assert_eq!(mode(&outside), 0o644, "symlink target must be untouched");
+
+        assert_eq!(dirs.len(), 3);
+        let mut files = files;
+        files.sort();
+        let mut expected = vec![exec, read_only];
+        expected.sort();
+        assert_eq!(files, expected, "only changed files are reported");
     }
 
     use crate::test_utils::{with_cwd_guard, with_env_guard};
