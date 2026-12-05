@@ -993,11 +993,21 @@ impl KeyType {
 }
 
 fn global_config_path() -> Result<PathBuf, Error> {
-    if let Ok(config_home) = std::env::var("STELLAR_CONFIG_HOME") {
+    global_config_path_from(
+        std::env::var("STELLAR_CONFIG_HOME").ok(),
+        std::env::var("XDG_CONFIG_HOME").ok(),
+    )
+}
+
+fn global_config_path_from(
+    stellar_config_home: Option<String>,
+    xdg_config_home: Option<String>,
+) -> Result<PathBuf, Error> {
+    if let Some(config_home) = stellar_config_home {
         return PathBuf::from_str(&config_home).map_err(|_| Error::StellarConfigDir(config_home));
     }
 
-    let config_dir = if let Ok(config_home) = std::env::var("XDG_CONFIG_HOME") {
+    let config_dir = if let Some(config_home) = xdg_config_home {
         PathBuf::from_str(&config_home).map_err(|_| Error::XdgConfigHome(config_home))?
     } else {
         UserDirs::new()
@@ -1039,6 +1049,15 @@ fn location_to_string(location: &Location) -> String {
 // This is only to be used to fetch global Stellar config (e.g. to use for defaults)
 pub fn cli_config_file() -> Result<PathBuf, Error> {
     Ok(global_config_path()?.join("config.toml"))
+}
+
+// Like `cli_config_file`, but resolves the config directory from the given
+// values instead of the process environment.
+pub fn cli_config_file_from(
+    stellar_config_home: Option<String>,
+    xdg_config_home: Option<String>,
+) -> Result<PathBuf, Error> {
+    Ok(global_config_path_from(stellar_config_home, xdg_config_home)?.join("config.toml"))
 }
 
 #[cfg(test)]
