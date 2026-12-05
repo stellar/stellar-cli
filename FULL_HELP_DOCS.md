@@ -5252,11 +5252,11 @@ Work with ledger entries
 
 ###### **Subcommands:**
 
-- `fetch` — Fetch ledger entries. This command supports all types of ledger entries supported by the RPC. Read more about the RPC command here: [https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getLedgerEntries#constructing-calls](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getLedgerEntries#constructing-calls)
+- `fetch` — Fetch ledger entries. This command supports all types of ledger entries supported by the RPC. See [Ledger Entry Types](https://developers.stellar.org/docs/learn/fundamentals/stellar-data-structures/ledgers/entries#entry-types) for the full list.
 
 ## `stellar ledger entry fetch`
 
-Fetch ledger entries. This command supports all types of ledger entries supported by the RPC. Read more about the RPC command here: [https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getLedgerEntries#constructing-calls](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getLedgerEntries#constructing-calls)
+Fetch ledger entries. This command supports all types of ledger entries supported by the RPC. See [Ledger Entry Types](https://developers.stellar.org/docs/learn/fundamentals/stellar-data-structures/ledgers/entries#entry-types) for the full list.
 
 **Usage:** `stellar ledger entry fetch <COMMAND>`
 
