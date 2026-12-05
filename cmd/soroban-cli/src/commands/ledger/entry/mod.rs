@@ -4,7 +4,7 @@ pub mod fetch;
 #[derive(Debug, Parser)]
 pub enum Cmd {
     /// Fetch ledger entries. This command supports all types of ledger entries supported by the RPC.
-    /// See [Ledger Entry Types](https://developers.stellar.org/docs/learn/fundamentals/stellar-data-structures/ledgers/entries#entry-types) for the full list.
+    /// Learn more about [ledger entry types](https://developers.stellar.org/docs/learn/fundamentals/stellar-data-structures/ledgers/entries#entry-types).
     #[command(subcommand)]
     Fetch(fetch::Cmd),
 }
