@@ -233,7 +233,11 @@ impl ArgsLocatorAndNetwork {
 
 #[derive(Serialize, Deserialize, Debug, Default)]
 pub struct Config {
+    #[serde(default)]
     pub defaults: Defaults,
+
+    #[serde(default, skip_serializing_if = "Settings::is_empty")]
+    pub settings: Settings,
 }
 
 #[derive(Serialize, Deserialize, Debug, Default)]
@@ -242,6 +246,17 @@ pub struct Defaults {
     pub identity: Option<String>,
     pub inclusion_fee: Option<u32>,
     pub container_engine: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Default)]
+pub struct Settings {
+    pub dotenv_parent_resolution: Option<bool>,
+}
+
+impl Settings {
+    fn is_empty(&self) -> bool {
+        self.dotenv_parent_resolution.is_none()
+    }
 }
 
 impl Config {
@@ -317,5 +332,44 @@ impl Config {
         let path = locator::ensure_directory(path.to_path_buf())?;
         locator::write_hardened_file(&path, toml_string.as_bytes())?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_config_with_only_settings() {
+        let config: Config =
+            toml::from_str("[settings]\ndotenv_parent_resolution = false\n").unwrap();
+        assert_eq!(config.settings.dotenv_parent_resolution, Some(false));
+        assert_eq!(config.defaults.network, None);
+    }
+
+    #[test]
+    fn empty_settings_table_is_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        Config::default()
+            .set_network("testnet")
+            .save_to(&path)
+            .unwrap();
+
+        let data = std::fs::read_to_string(&path).unwrap();
+        assert!(!data.contains("[settings]"));
+    }
+
+    #[test]
+    fn settings_round_trip_with_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut config = Config::default().set_network("testnet");
+        config.settings.dotenv_parent_resolution = Some(true);
+        config.save_to(&path).unwrap();
+
+        let loaded = Config::load(&path).unwrap();
+        assert_eq!(loaded.settings.dotenv_parent_resolution, Some(true));
+        assert_eq!(loaded.defaults.network.as_deref(), Some("testnet"));
     }
 }
