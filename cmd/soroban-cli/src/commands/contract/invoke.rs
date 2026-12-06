@@ -23,7 +23,7 @@ use crate::{
     commands::{
         contract::arg_parsing::{
             build_host_function_parameters, build_host_function_parameters_by_position,
-            output_to_string,
+            output_to_string, raw_output_to_string,
         },
         global,
         tx::fetch::fee,
@@ -467,9 +467,20 @@ impl Cmd {
         // fall back to raw format since we only have the spec for the invoked contract.
         crate::log::event::contract_with_spec(&events, &print, Some(&spec));
 
-        let output = output_to_string(&spec, &return_value, &function)?
-            .into_result()
-            .expect("output_to_string always returns a result");
+        // The transaction is already on the ledger here, so a result that can't
+        // be decoded with the contract's spec must not turn into a failure.
+        let output = match output_to_string(&spec, &return_value, &function) {
+            Ok(output) => output
+                .into_result()
+                .expect("output_to_string always returns a result"),
+            Err(e) => {
+                print.warnln(format!(
+                    "The transaction was submitted, but its result could not be decoded \
+                     with the contract's spec ({e}). Showing the raw value."
+                ));
+                raw_output_to_string(&return_value)
+            }
+        };
         Ok(TxnResult::Res(InvokeReceipt { tx_hash, output }))
     }
 }

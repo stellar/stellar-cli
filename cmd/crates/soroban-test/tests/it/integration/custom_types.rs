@@ -25,6 +25,7 @@ async fn parse() {
     bytes_as_file(sandbox, id);
     map(sandbox, id).await;
     vec_(sandbox, id).await;
+    vec_with_raw_value_of_wrong_type(sandbox, id);
     tuple(sandbox, id).await;
     strukt(sandbox, id).await;
     tuple_strukt(sandbox, id).await;
@@ -116,6 +117,16 @@ async fn map(sandbox: &TestEnv, id: &str) {
 
 async fn vec_(sandbox: &TestEnv, id: &str) {
     invoke_with_roundtrip(sandbox, id, "vec", json!([0, 1])).await;
+}
+
+fn vec_with_raw_value_of_wrong_type(sandbox: &TestEnv, id: &str) {
+    // A u64 in a Vec<u32> used to be sent, and printing the result then panicked.
+    invoke_custom(sandbox, id, "vec")
+        .arg("--vec")
+        .arg(r#"[{"u64":"5"}]"#)
+        .assert()
+        .failure()
+        .code(1);
 }
 
 async fn tuple(sandbox: &TestEnv, id: &str) {
