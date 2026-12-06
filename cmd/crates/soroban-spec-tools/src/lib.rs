@@ -57,6 +57,12 @@ pub enum Error {
     #[error(transparent)]
     Ethnum(#[from] core::num::ParseIntError),
 
+    #[error("BytesN<{expected}> requires exactly {expected} bytes ({hex_len} hex characters), got {actual} bytes")]
+    BytesNLength {
+        expected: u32,
+        hex_len: u32,
+        actual: usize,
+    },
     #[error("Missing key {0} in map")]
     MissingKey(String),
     #[error("Failed to convert {0} to number")]
@@ -959,8 +965,11 @@ pub fn from_json_primitives(v: &Value, t: &ScType) -> Result<ScVal, Error> {
                     return Ok(key);
                 }
             }
-            // Bytes are not an address, just parse as a hex string
-            utils::padded_hex_from_str(s, bytes.n as usize)
+            // Bytes are not an address, so parse as hex. The hex must encode
+            // exactly N bytes; short input is not zero-padded, because a
+            // truncated hash or key would otherwise be silently accepted as a
+            // different value. The length itself is checked below.
+            hex::decode(s)
                 .map_err(|_| Error::InvalidValue(Some(t.clone())))?
                 .try_into()
                 .map_err(|_| Error::InvalidValue(Some(t.clone())))?
@@ -995,7 +1004,29 @@ pub fn from_json_primitives(v: &Value, t: &ScType) -> Result<ScVal, Error> {
         // Todo make proper error Which shouldn't exist
         (_, raw) => serde_json::from_value(raw.clone())?,
     };
+    // Every input form (hex string, byte array, raw ScVal JSON) must produce
+    // exactly N bytes for a BytesN<N>.
+    if let (ScType::BytesN(bytes), ScVal::Bytes(b)) = (t, &val) {
+        check_bytesn_len(bytes.n, b.len())?;
+    }
     Ok(val)
+}
+
+/// Checks that `actual` bytes is exactly the length required by `BytesN<n>`.
+///
+/// # Errors
+///
+/// Returns `Error::BytesNLength` when the lengths differ.
+pub fn check_bytesn_len(n: u32, actual: usize) -> Result<(), Error> {
+    if actual == n as usize {
+        Ok(())
+    } else {
+        Err(Error::BytesNLength {
+            expected: n,
+            hex_len: n.saturating_mul(2),
+            actual,
+        })
+    }
 }
 
 /// # Errors
@@ -1822,6 +1853,90 @@ mod tests {
             from_string_primitive(as_str, &ScType::BytesN(ScSpecTypeBytesN { n: 4 })).unwrap();
         let expected = ScVal::Bytes(ScBytes(vec![0xbe, 0xef, 0xfa, 0xce].try_into().unwrap()));
         assert_eq!(parsed, expected);
+    }
+
+    #[test]
+    fn test_bytesn_short_hex_is_rejected_not_padded() {
+        // Short hex used to be left-padded with zeros, so "beef" for a
+        // BytesN<4> became 0x0000beef. It must be an error instead.
+        let t = ScType::BytesN(ScSpecTypeBytesN { n: 4 });
+        let err = from_string_primitive("beef", &t).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::BytesNLength {
+                    expected: 4,
+                    actual: 2,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn test_bytesn_long_hex_is_rejected() {
+        let t = ScType::BytesN(ScSpecTypeBytesN { n: 2 });
+        assert!(from_string_primitive("beefface", &t).is_err());
+    }
+
+    #[test]
+    fn test_bytesn_odd_length_hex_is_rejected() {
+        let t = ScType::BytesN(ScSpecTypeBytesN { n: 2 });
+        assert!(from_string_primitive("eef", &t).is_err());
+    }
+
+    #[test]
+    fn test_bytesn_32_short_hex_is_rejected() {
+        // A 31-byte value must not be accepted as a 32-byte hash.
+        let t = ScType::BytesN(ScSpecTypeBytesN { n: 32 });
+        let short = "ab".repeat(31);
+        assert!(matches!(
+            from_string_primitive(&short, &t),
+            Err(Error::BytesNLength {
+                expected: 32,
+                actual: 31,
+                ..
+            })
+        ));
+        assert!(from_string_primitive(&"ab".repeat(32), &t).is_ok());
+    }
+
+    #[test]
+    fn test_bytesn_32_still_accepts_strkey() {
+        let t = ScType::BytesN(ScSpecTypeBytesN { n: 32 });
+        let id = stellar_strkey::Contract([1; 32]).to_string();
+        assert!(matches!(
+            from_string_primitive(&id, &t),
+            Ok(ScVal::Address(_))
+        ));
+    }
+
+    #[test]
+    fn test_bytesn_array_input_wrong_length_is_rejected() {
+        let t = ScType::BytesN(ScSpecTypeBytesN { n: 4 });
+        assert!(from_string_primitive("[190,239,250]", &t).is_err());
+        assert!(from_string_primitive("[190,239,250,206,1]", &t).is_err());
+    }
+
+    #[test]
+    fn test_bytesn_raw_scval_json_wrong_length_is_rejected() {
+        // The raw ScVal JSON fallback must be length-checked too.
+        let t = ScType::BytesN(ScSpecTypeBytesN { n: 4 });
+        let val = serde_json::json!({ "bytes": "beef" });
+        assert!(from_json_primitives(&val, &t).is_err());
+        let val = serde_json::json!({ "bytes": "beefface" });
+        assert!(from_json_primitives(&val, &t).is_ok());
+    }
+
+    #[test]
+    fn test_bytesn_length_checked_inside_vec() {
+        let spec = Spec::default();
+        let t = ScType::Vec(Box::new(stellar_xdr::ScSpecTypeVec {
+            element_type: Box::new(ScType::BytesN(ScSpecTypeBytesN { n: 2 })),
+        }));
+        assert!(spec.from_string(r#"["beef","ef"]"#, &t).is_err());
+        assert!(spec.from_string(r#"["beef","face"]"#, &t).is_ok());
     }
 
     #[test]
