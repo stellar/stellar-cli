@@ -13,6 +13,8 @@ pub mod challenge;
 pub mod http;
 pub mod payment;
 
+use std::io::IsTerminal;
+
 use clap::Parser;
 use serde_json::Value;
 
@@ -322,7 +324,11 @@ impl Cmd {
         // Human-readable output writes the fetched resource body to stdout so it
         // stays pipeable; JSON mode writes the full receipt.
         if !output.is_json() {
-            write_body(&mut std::io::stdout().lock(), &paid.body)?;
+            write_body(
+                &mut std::io::stdout().lock(),
+                &paid.body,
+                std::io::stdout().is_terminal(),
+            )?;
         }
         output.json_value(&receipt)?;
 
@@ -341,7 +347,11 @@ impl Cmd {
         }
         output.readable(|print| print.infoln("No payment required."));
         if !output.is_json() {
-            write_body(&mut std::io::stdout().lock(), &response.body)?;
+            write_body(
+                &mut std::io::stdout().lock(),
+                &response.body,
+                std::io::stdout().is_terminal(),
+            )?;
         }
         output.json_value(&resource_response(&response))?;
         Ok(())
@@ -424,10 +434,21 @@ fn emit_proof(output: &Output, payment_signature: String, payload: Value) -> Res
     Ok(())
 }
 
-/// Write a fetched resource body to `out` byte-for-byte, so binary resources
+/// Write a fetched resource body to `out`: escaped on a terminal, so the server
+/// can't send it control sequences, else byte-for-byte, so binary resources
 /// survive redirection to a file.
-fn write_body(out: &mut impl std::io::Write, body: &[u8]) -> std::io::Result<()> {
-    out.write_all(body)?;
+fn write_body(
+    out: &mut impl std::io::Write,
+    body: &[u8],
+    is_terminal: bool,
+) -> std::io::Result<()> {
+    if is_terminal {
+        let text = String::from_utf8_lossy(body).replace("\r\n", "\n");
+        let escaped = crate::utils::escape_control_characters_keep_whitespace(&text);
+        out.write_all(escaped.as_bytes())?;
+    } else {
+        out.write_all(body)?;
+    }
     out.flush()
 }
 
@@ -583,8 +604,20 @@ mod tests {
     fn body_is_written_byte_for_byte() {
         let body = [0x89, b'P', b'N', b'G', 0xff, 0x00, b'\n', 0xfe];
         let mut out = Vec::new();
-        write_body(&mut out, &body).unwrap();
+        write_body(&mut out, &body, false).unwrap();
         assert_eq!(out, body);
+    }
+
+    #[test]
+    fn body_is_escaped_on_a_terminal() {
+        let body = b"<p>\x1b[2Jok\xc2\x9b1A</p>\r\n\tnext\n";
+        let mut out = Vec::new();
+
+        write_body(&mut out, body, true).unwrap();
+
+        let out = String::from_utf8(out).unwrap();
+        soroban_spec_tools::test_utils::assert_no_control_chars(&out);
+        assert_eq!(out, "<p>\\x1b[2Jok\\xc2\\x9b1A</p>\n\tnext\n");
     }
 
     #[tokio::test]
