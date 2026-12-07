@@ -74,12 +74,25 @@ Anything after the `--` double dash (the \"slop\") is parsed as arguments to the
     stellar contract invoke --contract-id CCR6QKTWZQYW6YUJ7UP7XXZRLWQPFRV6SWBLQS4ZQOSAF4BOUD77OTE2 --source alice --network testnet -- hello --to world
 ";
 
+const ENV_VARS_HELP: &str = "
+Environment variables:
+
+Many options can also be set with environment variables, so you don't have to pass them again and again. For example, set `STELLAR_NETWORK=testnet` and `STELLAR_ACCOUNT=alice` to skip `--network` and `--source`. Run `stellar env` to see the ones in use.
+";
+
+const DOTENV_HELP: &str = "
+They can also be set in a `.env` file. The one in the current directory is loaded, or else the nearest one in a parent directory. Variables already set in the shell take precedence over `.env`. To only load it from the current directory, add this to the config.toml in `stellar config dir`:
+
+    [settings]
+    dotenv_parent_resolution = false
+";
+
 #[derive(Parser, Debug)]
 #[command(
     name = "stellar",
     about = ABOUT,
     version = version::long(),
-    long_about = ABOUT.to_string() + LONG_ABOUT,
+    long_about = ABOUT.to_string() + LONG_ABOUT + ENV_VARS_HELP + DOTENV_HELP,
     disable_help_subcommand = true,
 )]
 pub struct Root {
@@ -158,18 +171,18 @@ pub enum Cmd {
     /// Watch the network for contract events
     Events(events::Cmd),
 
-    /// Prints the environment variables
-    ///
-    /// Prints to stdout in a format that can be used as .env file. Environment
-    /// variables have precedence over defaults.
-    ///
-    /// By default, secret values are concealed. To display them, use `--reveal`.
-    ///
-    /// Pass a name to get the value of a single environment variable. Its value is printed without
-    /// shell quoting (control characters are neutralized), suitable for command substitution.
-    /// Concealed variables print nothing unless `--reveal` is passed.
-    ///
-    /// If there are no environment variables in use, prints the defaults.
+    #[command(
+        about = "Prints the environment variables",
+        long_about = format!("Prints the environment variables
+
+Prints to stdout in a format that can be used as .env file. Environment variables have precedence over defaults.
+{DOTENV_HELP}
+By default, secret values are concealed. To display them, use `--reveal`.
+
+Pass a name to get the value of a single environment variable. Its value is printed without shell quoting (control characters are neutralized), suitable for command substitution. Concealed variables print nothing unless `--reveal` is passed.
+
+If there are no environment variables in use, prints the defaults.")
+    )]
     Env(env::Cmd),
 
     /// Create and manage identities including keys and addresses
