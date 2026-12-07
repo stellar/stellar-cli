@@ -532,7 +532,7 @@ impl Cmd {
             .invocation
             .as_ref()
             .expect("build_payment_authorization requires a positional invocation");
-        let (_function, _spec, host_function_params, signers) =
+        let (_function, _spec, host_function_params, _signers) =
             build_host_function_parameters_by_position(
                 &contract_id,
                 &inv.function,
@@ -581,17 +581,7 @@ impl Cmd {
             return Err(Error::UnsafePaymentAuthorization(reason));
         }
 
-        // The payer is the source account, so honor the signing options for it;
-        // otherwise fall back to the signers resolved from the arguments.
-        let signers = match config
-            .sign_with
-            .auth_signer(&config.locator, &print)
-            .await
-            .map_err(config::Error::from)?
-        {
-            Some(signer) => vec![signer],
-            None => signers,
-        };
+        let signers = vec![payment_signer(config, &print).await?];
 
         let signed = crate::signer::sign_soroban_authorizations(
             &tx,
@@ -606,6 +596,21 @@ impl Cmd {
 
         Ok(signed.unwrap_or(tx))
     }
+}
+
+/// The signer for a payment's authorization. The payer is the source account,
+/// so honor the signing options for it, else sign with its own key.
+async fn payment_signer(
+    config: &config::Args,
+    print: &Print,
+) -> Result<crate::signer::Signer, config::Error> {
+    if let Some(signer) = config.sign_with.auth_signer(&config.locator, print).await? {
+        return Ok(signer);
+    }
+    Ok(config
+        .source_account
+        .resolve_secret(&config.locator, config.hd_path())?
+        .signer(config.hd_path(), print.clone())?)
 }
 
 /// The outcome of a submitted contract invocation: the decoded return value
