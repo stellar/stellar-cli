@@ -175,9 +175,10 @@ fn error_type(err: &commands::Error) -> &'static str {
 }
 
 // Load the nearest `.env` file. Whether parent directories are searched is
-// controlled by `settings.dotenv_parent_resolution` in config.toml. The config file is
-// resolved as it would be after loading `.env`, so a `STELLAR_CONFIG_HOME` or
-// `XDG_CONFIG_HOME` set there is honored.
+// controlled by `settings.dotenv_parent_resolution` in config.toml. A
+// `STELLAR_CONFIG_HOME` or `XDG_CONFIG_HOME` set in the `.env` of the current
+// directory is honored when locating that config, but one set in a parent
+// `.env` is not, so a parent `.env` can't decide whether it gets loaded.
 fn load_dotenv() {
     let Ok(cwd) = std::env::current_dir() else {
         return;
@@ -187,7 +188,8 @@ fn load_dotenv() {
     let config_file = config_dir_from_raw_args()
         .map(|dir| dir.join("config.toml"))
         .or_else(|| {
-            let (stellar_config_home, xdg_config_home) = config_home_vars(env_file.as_deref());
+            let cwd_env_file = env_file.as_deref().filter(|p| p.parent() == Some(&cwd));
+            let (stellar_config_home, xdg_config_home) = config_home_vars(cwd_env_file);
             cli_config_file_from(stellar_config_home, xdg_config_home).ok()
         });
 

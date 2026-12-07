@@ -125,9 +125,33 @@ fn reads_parent_resolution_from_config_dir_flag() {
 }
 
 #[test]
-fn reads_parent_resolution_from_config_home_set_in_env_file() {
+fn reads_parent_resolution_from_config_home_set_in_cwd_env_file() {
     let e = TestEnv::default();
     std::fs::remove_file(e.config_dir().join("config.toml")).unwrap();
+    let config_home = e.dir().join("dotenv-config");
+    write_config(
+        &config_home,
+        "[settings]\ndotenv_parent_resolution = false\n",
+    );
+    let cwd = nested_cwd_with_parent_env(&e, "STELLAR_CONTRACT_ID=parentid\n");
+    std::fs::write(
+        cwd.join(".env"),
+        format!("STELLAR_CONFIG_HOME={}\n", config_home.display()),
+    )
+    .unwrap();
+
+    e.new_assert_cmd("env")
+        .current_dir(cwd)
+        .env_remove("STELLAR_CONFIG_HOME")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("parentid").not())
+        .stderr(predicate::str::contains(WARNING).not());
+}
+
+#[test]
+fn ignores_parent_resolution_from_config_home_set_in_parent_env_file() {
+    let e = TestEnv::default();
     let config_home = e.dir().join("dotenv-config");
     write_config(
         &config_home,
@@ -146,8 +170,27 @@ fn reads_parent_resolution_from_config_home_set_in_env_file() {
         .env_remove("STELLAR_CONFIG_HOME")
         .assert()
         .success()
-        .stdout(predicate::str::contains("STELLAR_NETWORK=dotenvnet"))
-        .stderr(predicate::str::contains(WARNING).not());
+        .stdout(predicate::str::contains("dotenvnet").not());
+}
+
+#[test]
+fn honors_config_home_set_in_parent_env_file_when_parent_resolution_is_unset() {
+    let e = TestEnv::default();
+    std::fs::remove_file(e.config_dir().join("config.toml")).unwrap();
+    let config_home = e.dir().join("dotenv-config");
+    write_config(&config_home, "[defaults]\nnetwork = \"dotenvconfignet\"\n");
+    let cwd = nested_cwd_with_parent_env(
+        &e,
+        &format!("STELLAR_CONFIG_HOME={}\n", config_home.display()),
+    );
+
+    e.new_assert_cmd("env")
+        .current_dir(cwd)
+        .env_remove("STELLAR_CONFIG_HOME")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("STELLAR_NETWORK=dotenvconfignet"))
+        .stderr(predicate::str::contains(WARNING));
 }
 
 #[test]
