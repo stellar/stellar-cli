@@ -341,10 +341,13 @@ pub fn rejection_reason(
 /// Encode a payment proof payload as a base64-encoded JSON `PAYMENT-SIGNATURE`
 /// header value.
 pub fn encode_payment_signature(payload: &Value) -> Result<String, Error> {
-    Ok(BASE64.encode(serde_json::to_vec(payload)?))
+    #[allow(clippy::disallowed_methods)] // not printed to a terminal
+    let json = serde_json::to_vec(payload)?;
+    Ok(BASE64.encode(json))
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // not printed to a terminal
 mod tests {
     use super::*;
     use serde_json::json;

@@ -444,6 +444,7 @@ fn resource_response(response: &http::Response) -> ResourceResponse {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // not printed to a terminal
 mod tests {
     use super::*;
     use serde_json::json;
