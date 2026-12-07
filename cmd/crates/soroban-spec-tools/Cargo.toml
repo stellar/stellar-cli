@@ -1,7 +1,6 @@
 [package]
 name = "soroban-spec-tools"
 description = "Tools for using a contract's XDR spec"
-homepage = "https://github.com/stellar/soroban-tools"
 repository = "https://github.com/stellar/soroban-tools"
 authors = ["Stellar Development Foundation <info@stellar.org>"]
 license = "Apache-2.0"

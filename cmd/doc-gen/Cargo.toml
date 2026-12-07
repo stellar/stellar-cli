@@ -1,7 +1,6 @@
 [package]
 name = "doc-gen"
 description = "Stellar CLI generator of markdown help documentation"
-homepage = "https://github.com/stellar/stellar-cli"
 repository = "https://github.com/stellar/stellar-cli"
 authors = ["Stellar Development Foundation <info@stellar.org>"]
 license = "Apache-2.0"
