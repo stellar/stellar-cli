@@ -21,13 +21,16 @@ pub async fn main() {
     load_dotenv();
 
     // Map SOROBAN_ env vars to STELLAR_ env vars for backwards compatibility
-    // with the soroban-cli prior to when the stellar-cli was released.
-    //
+    // with the soroban-cli prior to when the stellar-cli was released. An
+    // already set STELLAR_ var takes precedence.
     let vars = env_vars::unprefixed();
 
     for var in vars {
         let soroban_key = format!("SOROBAN_{var}");
         let stellar_key = format!("STELLAR_{var}");
+        if std::env::var_os(&stellar_key).is_some() {
+            continue;
+        }
         if let Ok(val) = std::env::var(soroban_key) {
             std::env::set_var(stellar_key, val);
         }
