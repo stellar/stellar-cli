@@ -38,6 +38,15 @@ Anything after the `--` double dash (the "slop") is parsed as arguments to the c
 
     stellar contract invoke --contract-id CCR6QKTWZQYW6YUJ7UP7XXZRLWQPFRV6SWBLQS4ZQOSAF4BOUD77OTE2 --source alice --network testnet -- hello --to world
 
+Environment variables:
+
+Many options can also be set with environment variables, so you don't have to pass them again and again. For example, set `STELLAR_NETWORK=testnet` and `STELLAR_ACCOUNT=alice` to skip `--network` and `--source`. Run `stellar env` to see the ones in use.
+
+They can also be set in a `.env` file. The one in the current directory is loaded, or else the nearest one in a parent directory. Variables already set in the shell take precedence over `.env`. To only load it from the current directory, add this to the config.toml in `stellar config dir`:
+
+    [settings]
+    dotenv_parent_resolution = false
+
 **Usage:** `stellar [OPTIONS] <COMMAND>`
 
 ###### **Subcommands:**
@@ -1252,6 +1261,11 @@ Watch the network for contract events
 Prints the environment variables
 
 Prints to stdout in a format that can be used as .env file. Environment variables have precedence over defaults.
+
+They can also be set in a `.env` file. The one in the current directory is loaded, or else the nearest one in a parent directory. Variables already set in the shell take precedence over `.env`. To only load it from the current directory, add this to the config.toml in `stellar config dir`:
+
+    [settings]
+    dotenv_parent_resolution = false
 
 By default, secret values are concealed. To display them, use `--reveal`.
 

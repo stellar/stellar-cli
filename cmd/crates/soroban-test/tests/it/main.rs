@@ -3,6 +3,7 @@ mod config;
 #[cfg(unix)]
 mod container;
 mod contract_id_flag;
+mod dotenv;
 #[cfg(feature = "emulator-tests")]
 mod emulator;
 mod help;

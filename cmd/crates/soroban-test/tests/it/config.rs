@@ -641,9 +641,10 @@ fn default_writes_respect_config_dir() {
         sandbox_contents.contains("inclusion_fee = 1234"),
         "sandbox config.toml should contain the fee"
     );
+    let global_contents = fs::read_to_string(global.config_dir().join("config.toml")).unwrap();
     assert!(
-        !global.config_dir().join("config.toml").exists(),
-        "global config.toml should not be created"
+        !global_contents.contains("inclusion_fee"),
+        "global config.toml should not contain the fee"
     );
 }
 
@@ -679,7 +680,8 @@ fn cannot_set_default_inclusion_fee_below_100() {
             "Fee amount must be at least 100 stroops, but got 99",
         ))
         .failure();
-    assert!(fs::read_to_string(sandbox.config_dir().join("config.toml")).is_err());
+    let config_contents = fs::read_to_string(sandbox.config_dir().join("config.toml")).unwrap();
+    assert!(!config_contents.contains("inclusion_fee"));
 }
 
 #[test]
