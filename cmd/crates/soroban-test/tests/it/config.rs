@@ -1494,3 +1494,44 @@ fn help_conceals_sensitive_env_var_values() {
             .stdout(predicate::str::contains(sentinel).not());
     }
 }
+
+#[test]
+fn soroban_prefixed_var_does_not_override_stellar_prefixed_var() {
+    let sandbox = TestEnv::default();
+
+    sandbox
+        .new_assert_cmd("env")
+        .env("STELLAR_NETWORK", "stellarnet")
+        .env("SOROBAN_NETWORK", "sorobannet")
+        .arg("STELLAR_NETWORK")
+        .assert()
+        .success()
+        .stdout("stellarnet\n");
+}
+
+#[test]
+fn soroban_prefixed_var_in_dotenv_does_not_override_stellar_prefixed_var() {
+    let sandbox = TestEnv::default();
+    fs::write(sandbox.dir().join(".env"), "SOROBAN_NETWORK=sorobannet\n").unwrap();
+
+    sandbox
+        .new_assert_cmd("env")
+        .env("STELLAR_NETWORK", "stellarnet")
+        .arg("STELLAR_NETWORK")
+        .assert()
+        .success()
+        .stdout("stellarnet\n");
+}
+
+#[test]
+fn soroban_prefixed_var_is_used_when_stellar_prefixed_var_is_unset() {
+    let sandbox = TestEnv::default();
+
+    sandbox
+        .new_assert_cmd("env")
+        .env("SOROBAN_NETWORK", "sorobannet")
+        .arg("STELLAR_NETWORK")
+        .assert()
+        .success()
+        .stdout("sorobannet\n");
+}
