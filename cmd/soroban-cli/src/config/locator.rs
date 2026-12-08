@@ -217,14 +217,6 @@ impl Args {
         KeyType::Identity.write(name, secret, &self.config_dir()?)
     }
 
-    pub fn write_public_key(
-        &self,
-        name: &str,
-        public_key: &stellar_strkey::ed25519::PublicKey,
-    ) -> Result<PathBuf, Error> {
-        self.write_key(name, &public_key.into())
-    }
-
     pub fn write_key(&self, name: &str, key: &Key) -> Result<PathBuf, Error> {
         alias::validate_reserved_aliases(name)?;
         KeyType::Identity.write(name, key, &self.config_dir()?)
