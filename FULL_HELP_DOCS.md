@@ -61,7 +61,7 @@ They can also be set in a `.env` file. The one in the current directory is loade
 - `config` — Manage CLI configuration
 - `snapshot` — Download a snapshot of a ledger from an archive
 - `token` — Interact with SEP-41 tokens and Stellar Asset Contracts
-- `checkout` — Pay for and fetch an x402-protected resource
+- `checkout` — ⚠️ Experimental, may see breaking changes at any time. Pay for and fetch an x402-protected resource
 - `tx` — Sign, Simulate, and Send transactions
 - `xdr` — Decode and encode XDR
 - `strkey` — Decode and encode strkey
@@ -2518,7 +2518,7 @@ Calls the token's Stellar Asset Contract `set_authorized` function. A non-SAC co
 
 ## `stellar checkout`
 
-Pay for and fetch an x402-protected resource
+⚠️ Experimental, may see breaking changes at any time. Pay for and fetch an x402-protected resource
 
 **Usage:** `stellar checkout [OPTIONS] --source-account <SOURCE_ACCOUNT> <URL>`
 

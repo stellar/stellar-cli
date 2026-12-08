@@ -211,7 +211,7 @@ If there are no environment variables in use, prints the defaults.")
     #[command(subcommand)]
     Token(token::Cmd),
 
-    /// Pay for and fetch an x402-protected resource
+    /// ⚠️ Experimental, may see breaking changes at any time. Pay for and fetch an x402-protected resource
     Checkout(pay::Cmd),
 
     /// Sign, Simulate, and Send transactions
