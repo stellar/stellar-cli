@@ -1,6 +1,5 @@
 use clap::CommandFactory;
-use dotenvy::dotenv;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tracing_subscriber::{fmt, EnvFilter};
 
 use crate::commands::contract::arg_parsing::Error::HelpMessage;
@@ -8,7 +7,10 @@ use crate::commands::contract::deploy::wasm::Error::ArgParse;
 use crate::commands::contract::invoke::Error::ArgParsing;
 use crate::commands::contract::Error::{Deploy, Invoke};
 use crate::commands::Error::Contract;
-use crate::config::{locator::cli_config_file, Config};
+use crate::config::{
+    locator::{cli_config_file, cli_config_file_from},
+    Config,
+};
 use crate::print::Print;
 use crate::upgrade_check::upgrade_check;
 use crate::{commands, env_vars, Root};
@@ -16,7 +18,7 @@ use std::error::Error;
 
 #[tokio::main]
 pub async fn main() {
-    let _ = dotenv().unwrap_or_default();
+    load_dotenv();
 
     // Map SOROBAN_ env vars to STELLAR_ env vars for backwards compatibility
     // with the soroban-cli prior to when the stellar-cli was released.
@@ -170,6 +172,99 @@ fn error_type(err: &commands::Error) -> &'static str {
         commands::Error::Token(e) => e.error_type(),
         _ => "unknown",
     }
+}
+
+// Load the nearest `.env` file. Whether parent directories are searched is
+// controlled by `settings.dotenv_parent_resolution` in config.toml. A
+// `STELLAR_CONFIG_HOME` or `XDG_CONFIG_HOME` set in the `.env` of the current
+// directory is honored when locating that config, but one set in a parent
+// `.env` is not, so a parent `.env` can't decide whether it gets loaded.
+fn load_dotenv() {
+    let Ok(cwd) = std::env::current_dir() else {
+        return;
+    };
+    let env_file = nearest_env_file(&cwd);
+
+    let config_file = config_dir_from_raw_args()
+        .map(|dir| dir.join("config.toml"))
+        .or_else(|| {
+            let cwd_env_file = env_file.as_deref().filter(|p| p.parent() == Some(&cwd));
+            let (stellar_config_home, xdg_config_home) = config_home_vars(cwd_env_file);
+            cli_config_file_from(stellar_config_home, xdg_config_home).ok()
+        });
+
+    let config = config_file
+        .as_deref()
+        .and_then(|p| Config::load(p).ok())
+        .unwrap_or_default();
+
+    let parent_resolution = config.settings.dotenv_parent_resolution;
+    let env_file =
+        env_file.filter(|p| parent_resolution != Some(false) || p.parent() == Some(&cwd));
+
+    if let Some(path) = env_file {
+        let _ = dotenvy::from_path(path);
+    }
+
+    if parent_resolution.is_none() && !quiet_from_raw_args() {
+        warn_dotenv_parent_resolution_unset(config_file.as_deref());
+    }
+}
+
+fn nearest_env_file(cwd: &Path) -> Option<PathBuf> {
+    cwd.ancestors()
+        .map(|dir| dir.join(".env"))
+        .find(|path| path.is_file())
+}
+
+// Config directory env vars, preferring the process environment over the
+// values set in the given `.env` file. Nothing is set in the environment.
+fn config_home_vars(env_file: Option<&Path>) -> (Option<String>, Option<String>) {
+    let mut stellar_config_home = std::env::var("STELLAR_CONFIG_HOME").ok();
+    let mut xdg_config_home = std::env::var("XDG_CONFIG_HOME").ok();
+
+    if let Some(iter) = env_file.and_then(|p| dotenvy::from_path_iter(p).ok()) {
+        for (key, value) in iter.flatten() {
+            match key.as_str() {
+                "STELLAR_CONFIG_HOME" if stellar_config_home.is_none() => {
+                    stellar_config_home = Some(value);
+                }
+                "XDG_CONFIG_HOME" if xdg_config_home.is_none() => xdg_config_home = Some(value),
+                _ => {}
+            }
+        }
+    }
+
+    (stellar_config_home, xdg_config_home)
+}
+
+fn warn_dotenv_parent_resolution_unset(config_file: Option<&Path>) {
+    let path = config_file.map_or_else(
+        || "config.toml".to_string(),
+        |p| crate::utils::escape_control_characters(&p.display().to_string()),
+    );
+    let has_settings = config_file
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|data| data.parse::<toml::Table>().ok())
+        .is_some_and(|table| table.contains_key("settings"));
+
+    let settings_line = if has_settings {
+        "   [settings]"
+    } else {
+        "  +[settings]"
+    };
+    let diff = format!("{settings_line}\n  +dotenv_parent_resolution = false");
+
+    Print::new(false).warnln(format!(
+        "settings.dotenv_parent_resolution is not set, so .env files are loaded from parent directories. Unless explicitly set, it will default to false in the next major release. Add it to {path}:\n\n{diff}\n"
+    ));
+}
+
+fn quiet_from_raw_args() -> bool {
+    std::env::args_os()
+        .skip(1)
+        .take_while(|arg| arg != "--")
+        .any(|arg| arg == "--quiet" || arg == "-q")
 }
 
 fn config_dir_from_raw_args() -> Option<PathBuf> {

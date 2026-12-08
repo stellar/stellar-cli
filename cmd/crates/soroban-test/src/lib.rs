@@ -69,6 +69,11 @@ pub struct TestEnv {
 impl Default for TestEnv {
     fn default() -> Self {
         let temp_dir = TempDir::new().unwrap();
+        let mut config = config::Config::default();
+        config.settings.dotenv_parent_resolution = Some(false);
+        config
+            .save_to(&temp_dir.join("config").join("stellar").join("config.toml"))
+            .unwrap();
 
         Self {
             temp_dir,

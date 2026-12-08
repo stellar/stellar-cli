@@ -3,10 +3,12 @@ mod migrate;
 
 use clap::Parser;
 
+use crate::{print::Print, utils::deprecate_message};
+
 /// Migrate config from previous versions.
 #[derive(Debug, Parser)]
 pub enum Cmd {
-    /// Migrate the local configuration to the global directory.
+    /// ⚠️ Deprecated. Migrate the local configuration to the global directory.
     Migrate(migrate::Cmd),
 
     /// Show the global configuration directory.
@@ -32,7 +34,10 @@ pub enum Error {
 impl Cmd {
     pub fn run(&self) -> Result<(), Error> {
         match self {
-            Cmd::Migrate(cmd) => cmd.run()?,
+            Cmd::Migrate(cmd) => {
+                deprecate_message(Print::new(false), "stellar config migrate", "");
+                cmd.run()?;
+            }
             Cmd::Dir(cmd) => cmd.run()?,
         }
         Ok(())
