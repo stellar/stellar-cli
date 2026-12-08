@@ -92,6 +92,12 @@ pub fn explorer_url_for_transaction(network: &Network, tx_hash: &str) -> Option<
         .map(|base_url| format!("{base_url}/tx/{tx_hash}"))
 }
 
+pub fn explorer_url_for_account(network: &Network, account: &str) -> Option<String> {
+    EXPLORERS
+        .get(&network.network_passphrase)
+        .map(|base_url| format!("{base_url}/account/{account}"))
+}
+
 pub fn lab_url_for_contract(
     network: &Network,
     contract_id: &stellar_strkey::Contract,
