@@ -44,7 +44,7 @@ pub async fn main() {
             e.format(&mut cmd).exit();
         }
         e => {
-            eprintln!("{e}");
+            Print::new(false).errorln(format!("error: {e}"));
             std::process::exit(1);
         }
     });

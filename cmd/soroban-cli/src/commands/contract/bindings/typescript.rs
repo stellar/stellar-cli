@@ -45,8 +45,43 @@ pub enum Error {
     WasmOrContract(#[from] contract_spec::Error),
     #[error(transparent)]
     Xdr(#[from] crate::xdr::Error),
+    #[error(transparent)]
+    Plugin(#[from] crate::commands::plugin::default::Error),
+    #[error("typescript binding generation is not implemented in the stellar-cli, but is available via the tool located here: https://github.com/stellar/js-stellar-sdk#cli")]
+    NotImplemented,
 }
 
+/// Hands `stellar contract bindings typescript ...` to the JS SDK plugin
+/// (`stellar-contract-bindings-typescript`) with its arguments unchanged.
+/// Called before clap parses, so the arguments follow the plugin's interface.
+/// Returns `NotImplemented` if the plugin is not installed, and `Ok` if the
+/// command is not this one.
+pub fn run_plugin() -> Result<(), Error> {
+    // TODO(native-ts-removal): delete this opt-in check so the plugin always runs.
+    if !std::env::var("STELLAR_TS_BINDINGS_PLUGIN").is_ok_and(|v| v == "true") {
+        return Ok(());
+    }
+    // Known limitation: this matches argv by position, so a global flag before
+    // the subcommand (`stellar -q contract bindings typescript ...`) skips the
+    // plugin and runs the native generator. `default::run` also falls back to a
+    // shorter plugin name (e.g. `stellar-contract-bindings`) if this one is not
+    // installed, and panics on non-UTF-8 arguments. Accepted while this opt-in
+    // path is temporary.
+    if !std::env::args()
+        .skip(1)
+        .take(3)
+        .eq(["contract", "bindings", "typescript"])
+    {
+        return Ok(());
+    }
+    // `run` exits the process if it finds the plugin.
+    crate::commands::plugin::default::run()?;
+    Err(Error::NotImplemented)
+}
+
+// TODO(native-ts-removal): replace `Cmd` with an empty placeholder like
+// `python.rs` whose `run` returns `Error::NotImplemented`, and delete the
+// `soroban-spec-typescript` dependency.
 impl Cmd {
     pub async fn run(&self) -> Result<(), Error> {
         self.execute(false).await
@@ -55,9 +90,12 @@ impl Cmd {
     pub async fn execute(&self, quiet: bool) -> Result<(), Error> {
         let print = Print::new(quiet);
 
+        // TODO(native-ts-removal): delete with the native generator.
         print.warnln(
             "`stellar contract bindings typescript` is deprecated. Use the JavaScript Stellar SDK \
-             instead: https://github.com/stellar/js-stellar-sdk#cli",
+             instead: https://github.com/stellar/js-stellar-sdk#cli. To try it through this \
+             command, install it with `npm install -g @stellar/stellar-sdk` and set \
+             STELLAR_TS_BINDINGS_PLUGIN=true.",
         );
 
         let contract_spec::Fetched { contract, source } =

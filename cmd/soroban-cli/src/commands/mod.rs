@@ -106,6 +106,10 @@ pub struct Root {
 
 impl Root {
     pub fn new() -> Result<Self, Error> {
+        // Commands served only by a plugin must route before clap claims the
+        // built-in subcommand of the same name.
+        contract::bindings::typescript::run_plugin()
+            .map_err(|e| Error::Contract(contract::bindings::Error::from(e).into()))?;
         Self::try_parse().map_err(|e| match e.kind() {
             ErrorKind::InvalidSubcommand => match plugin::default::run() {
                 Ok(()) => Error::Clap(e),
