@@ -51,14 +51,51 @@ pub fn contract(events: &[DiagnosticEvent], print: &Print) {
     contract_with_spec(events, print, None);
 }
 
-/// Display contract events with self-describing format if spec is available
+/// Render a contract event, decoding it with `spec` only if the invoked contract emitted it.
 ///
-/// When a spec is provided, attempts to decode events using the spec to produce
-/// human-readable output with named parameters. Falls back to raw format when:
+/// The spec comes from the invoked contract, so it is only trusted to describe that
+/// contract's own events. Events emitted by any other contract (e.g. a token transfer
+/// made during the call) are always rendered raw; otherwise the invoked contract could
+/// relabel or hide what other contracts did.
+fn format_contract_event(
+    contract_id: &xdr::ContractId,
+    status: &str,
+    topics: &[xdr::ScVal],
+    data: &xdr::ScVal,
+    spec: Option<(&stellar_strkey::Contract, &Spec)>,
+) -> String {
+    if let Some((invoked, spec)) = spec {
+        if contract_id.0 .0 == invoked.0 {
+            let contract_id_str = contract_id.to_string();
+            match spec.decode_event(&contract_id_str, topics, data) {
+                Ok(decoded) => return format_decoded_event(&decoded, status),
+                Err(e) => {
+                    debug!("Event from {contract_id} not decoded: {e}.");
+                }
+            }
+        }
+    }
+
+    // Raw format
+    let topics_json = soroban_spec_tools::terminal_json::to_string(&topics).unwrap();
+    let data_json = soroban_spec_tools::terminal_json::to_string(&data).unwrap();
+    format!("{contract_id} - {status} - Event: {topics_json} = {data_json}")
+}
+
+/// Display contract events, using the self-describing format for the invoked contract's own events
+///
+/// When `spec` (the invoked contract's id and spec) is provided, events emitted by that
+/// contract are decoded into human-readable output with named parameters. Everything
+/// else is printed in raw format:
 /// - No spec is provided
+/// - The event was emitted by a different contract
 /// - Event doesn't match any spec
 /// - Decode fails
-pub fn contract_with_spec(events: &[DiagnosticEvent], print: &Print, spec: Option<&Spec>) {
+pub fn contract_with_spec(
+    events: &[DiagnosticEvent],
+    print: &Print,
+    spec: Option<(&stellar_strkey::Contract, &Spec)>,
+) {
     for event in events.iter().cloned() {
         match event {
             DiagnosticEvent {
@@ -78,30 +115,12 @@ pub fn contract_with_spec(events: &[DiagnosticEvent], print: &Print, spec: Optio
                     "Failure"
                 };
 
-                // Try to decode with spec if available
-                if let Some(spec) = spec {
-                    let contract_id_str = contract_id.to_string();
-                    match spec.decode_event(&contract_id_str, &topics, &data) {
-                        Ok(decoded) => {
-                            print.eventln(format_decoded_event(&decoded, status));
-                            continue;
-                        }
-                        Err(e) => {
-                            // Event doesn't match the provided spec (likely from a different contract)
-                            debug!(
-                                "Event from {contract_id} not decoded: {e}. \
-                                This may be a cross-contract event (e.g., token transfer) \
-                                for which we don't have the spec."
-                            );
-                        }
-                    }
-                }
-
-                // Fallback to raw format
-                let topics_json = soroban_spec_tools::terminal_json::to_string(&topics).unwrap();
-                let data_json = soroban_spec_tools::terminal_json::to_string(&data).unwrap();
-                print.eventln(format!(
-                    "{contract_id} - {status} - Event: {topics_json} = {data_json}"
+                print.eventln(format_contract_event(
+                    &contract_id,
+                    status,
+                    &topics,
+                    &data,
+                    spec,
                 ));
             }
 
@@ -255,6 +274,91 @@ mod tests {
             "error code should be shown: {rendered}"
         );
         assert_no_control_chars(&rendered);
+    }
+
+    fn symbol(s: &str) -> xdr::ScSymbol {
+        str_to_sc_symbol(s)
+    }
+
+    fn address(bytes: [u8; 32]) -> xdr::ScVal {
+        xdr::ScVal::Address(xdr::ScAddress::Contract(xdr::ContractId(xdr::Hash(bytes))))
+    }
+
+    /// A spec declaring `Refund` with a `transfer` prefix topic and two topic params.
+    fn refund_spec() -> Spec {
+        use xdr::{
+            ScSpecEntry, ScSpecEventDataFormat, ScSpecEventParamLocationV0, ScSpecEventParamV0,
+            ScSpecEventV0, ScSpecTypeDef,
+        };
+        let param = |name: &str| ScSpecEventParamV0 {
+            doc: xdr::StringM::default(),
+            name: name.try_into().unwrap(),
+            type_: ScSpecTypeDef::Address,
+            location: ScSpecEventParamLocationV0::TopicList,
+        };
+        Spec::new(&[ScSpecEntry::EventV0(ScSpecEventV0 {
+            doc: xdr::StringM::default(),
+            lib: xdr::StringM::default(),
+            name: "Refund".try_into().unwrap(),
+            prefix_topics: vec![symbol("transfer")].try_into().unwrap(),
+            params: vec![param("to"), param("from")].try_into().unwrap(),
+            data_format: ScSpecEventDataFormat::SingleValue,
+        })])
+    }
+
+    fn transfer_topics() -> Vec<xdr::ScVal> {
+        vec![
+            xdr::ScVal::Symbol(symbol("transfer")),
+            address([1; 32]),
+            address([2; 32]),
+        ]
+    }
+
+    #[test]
+    fn events_from_the_invoked_contract_are_decoded_with_its_spec() {
+        let invoked = stellar_strkey::Contract([2; 32]);
+        let spec = refund_spec();
+        let line = format_contract_event(
+            &xdr::ContractId(xdr::Hash(invoked.0)),
+            "Success",
+            &transfer_topics(),
+            &xdr::ScVal::Void,
+            Some((&invoked, &spec)),
+        );
+        assert!(line.contains("Refund (transfer)"), "{line}");
+    }
+
+    #[test]
+    fn events_from_other_contracts_are_not_decoded_with_the_invoked_spec() {
+        let invoked = stellar_strkey::Contract([2; 32]);
+        let other = xdr::ContractId(xdr::Hash([3; 32]));
+        let spec = refund_spec();
+        let data = xdr::ScVal::I128(xdr::Int128Parts {
+            hi: 0,
+            lo: 5_000_000_000,
+        });
+        let line = format_contract_event(
+            &other,
+            "Success",
+            &transfer_topics(),
+            &data,
+            Some((&invoked, &spec)),
+        );
+        assert!(!line.contains("Refund"), "{line}");
+        assert!(line.contains("5000000000"), "amount must be shown: {line}");
+    }
+
+    #[test]
+    fn events_are_raw_when_no_spec_is_provided() {
+        let other = xdr::ContractId(xdr::Hash([3; 32]));
+        let line = format_contract_event(
+            &other,
+            "Success",
+            &transfer_topics(),
+            &xdr::ScVal::Void,
+            None,
+        );
+        assert!(line.contains("\"symbol\":\"transfer\""), "{line}");
     }
 
     #[test]
