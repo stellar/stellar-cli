@@ -423,7 +423,7 @@ impl Cmd {
             // Note: Only events from the invoked contract will be decoded with named parameters.
             // Events emitted by other contracts (e.g., token transfers during a swap) will
             // fall back to raw format since we only have the spec for the invoked contract.
-            crate::log::event::contract_with_spec(&events, &print, Some(&spec));
+            crate::log::event::contract_with_spec(&events, &print, Some((&contract_id, &spec)));
 
             let output = output_to_string(&spec, &return_value[0].xdr, &function)?
                 .into_result()
@@ -468,7 +468,7 @@ impl Cmd {
         // Note: Only events from the invoked contract will be decoded with named parameters.
         // Events emitted by other contracts (e.g., token transfers during a swap) will
         // fall back to raw format since we only have the spec for the invoked contract.
-        crate::log::event::contract_with_spec(&events, &print, Some(&spec));
+        crate::log::event::contract_with_spec(&events, &print, Some((&contract_id, &spec)));
 
         let output = output_to_string(&spec, &return_value, &function)?
             .into_result()
