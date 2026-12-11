@@ -1,4 +1,8 @@
-use std::{ffi::OsString, fmt::Debug, path::PathBuf};
+use std::{
+    ffi::{OsStr, OsString},
+    fmt::Debug,
+    path::PathBuf,
+};
 
 use clap::Parser;
 use soroban_spec_tools::contract as spec_tools;
@@ -45,38 +49,66 @@ pub enum Error {
     WasmOrContract(#[from] contract_spec::Error),
     #[error(transparent)]
     Xdr(#[from] crate::xdr::Error),
-    #[error(transparent)]
-    Plugin(#[from] crate::commands::plugin::default::Error),
-    #[error("typescript binding generation is not implemented in the stellar-cli, but is available via the tool located here: https://github.com/stellar/js-stellar-sdk#cli")]
-    NotImplemented,
+    #[error("`stellar-contract-bindings-typescript` not found in PATH; install it with `npm install -g @stellar/stellar-sdk` or unset STELLAR_TS_BINDINGS_PLUGIN")]
+    PluginNotFound,
+    #[error("running `{}`: {source}", .bin.display())]
+    PluginExec {
+        bin: PathBuf,
+        source: std::io::Error,
+    },
 }
+
+const PLUGIN_BIN: &str = "stellar-contract-bindings-typescript";
+const SUBCOMMAND: [&str; 3] = ["contract", "bindings", "typescript"];
 
 /// Hands `stellar contract bindings typescript ...` to the JS SDK plugin
 /// (`stellar-contract-bindings-typescript`) with its arguments unchanged.
 /// Called before clap parses, so the arguments follow the plugin's interface.
-/// Returns `NotImplemented` if the plugin is not installed, and `Ok` if the
-/// command is not this one.
-pub fn run_plugin() -> Result<(), Error> {
+/// Returns `Ok` if not opted in or the command is not this one; otherwise it
+/// exits with the plugin's status.
+pub fn run_plugin(root: clap::Command) -> Result<(), Error> {
     // TODO(native-ts-removal): delete this opt-in check so the plugin always runs.
-    if !std::env::var("STELLAR_TS_BINDINGS_PLUGIN").is_ok_and(|v| v == "true") {
+    if !std::env::var("STELLAR_TS_BINDINGS_PLUGIN").is_ok_and(|v| is_enabled(&v)) {
         return Ok(());
     }
-    // Known limitation: this matches argv by position, so a global flag before
-    // the subcommand (`stellar -q contract bindings typescript ...`) skips the
-    // plugin and runs the native generator. `default::run` also falls back to a
-    // shorter plugin name (e.g. `stellar-contract-bindings`) if this one is not
-    // installed, and panics on non-UTF-8 arguments. Accepted while this opt-in
-    // path is temporary.
-    if !std::env::args()
-        .skip(1)
-        .take(3)
-        .eq(["contract", "bindings", "typescript"])
-    {
+    let args: Vec<OsString> = std::env::args_os().collect();
+    let Some(plugin_args) = plugin_args(root, &args) else {
         return Ok(());
+    };
+    let bin = which::which(PLUGIN_BIN).map_err(|_| Error::PluginNotFound)?;
+    crate::commands::plugin::default::exec(&bin, plugin_args)
+        .map_err(|source| Error::PluginExec { bin, source })
+}
+
+/// Same truthiness as clap's env parsing for bool flags (e.g. STELLAR_NO_CACHE).
+fn is_enabled(value: &str) -> bool {
+    !matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "" | "0" | "false" | "no" | "n" | "off"
+    )
+}
+
+/// Returns the arguments after `typescript` if `args` invoke
+/// `contract bindings typescript`, allowing global flags anywhere before it.
+fn plugin_args(root: clap::Command, args: &[OsString]) -> Option<Vec<OsString>> {
+    // `--help` stops clap before it reaches the subcommand; the plugin prints its own.
+    let help = [OsStr::new("--help"), OsStr::new("-h")];
+    let detect = args.iter().filter(|a| !help.contains(&a.as_os_str()));
+    let matches = root.ignore_errors(true).try_get_matches_from(detect).ok()?;
+    let mut path = Vec::new();
+    let mut current = &matches;
+    while let Some((name, sub)) = current.subcommand() {
+        path.push(name);
+        current = sub;
     }
-    // `run` exits the process if it finds the plugin.
-    crate::commands::plugin::default::run()?;
-    Err(Error::NotImplemented)
+    if path != SUBCOMMAND {
+        return None;
+    }
+    let mut rest = args.iter().skip(1);
+    for name in SUBCOMMAND {
+        rest.find(|a| a.as_os_str() == name)?;
+    }
+    Some(rest.cloned().collect())
 }
 
 // TODO(native-ts-removal): replace `Cmd` with an empty placeholder like
@@ -153,5 +185,86 @@ impl Cmd {
             self.output_dir
         ));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::Root;
+    use clap::CommandFactory;
+
+    fn forwarded(args: &[&str]) -> Option<Vec<String>> {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        plugin_args(Root::command(), &args)
+            .map(|a| a.iter().map(|s| s.to_string_lossy().into_owned()).collect())
+    }
+
+    #[test]
+    fn forwards_plugin_only_flags() {
+        assert_eq!(
+            forwarded(&[
+                "stellar",
+                "contract",
+                "bindings",
+                "typescript",
+                "--wasm",
+                "x.wasm",
+                "--timeout",
+                "5"
+            ]),
+            Some(vec![
+                "--wasm".into(),
+                "x.wasm".into(),
+                "--timeout".into(),
+                "5".into()
+            ])
+        );
+    }
+
+    #[test]
+    fn allows_global_flags_before_subcommand() {
+        assert_eq!(
+            forwarded(&[
+                "stellar",
+                "-q",
+                "--config-dir",
+                "cfg",
+                "contract",
+                "bindings",
+                "typescript",
+                "--output-dir",
+                "out"
+            ]),
+            Some(vec!["--output-dir".into(), "out".into()])
+        );
+    }
+
+    #[test]
+    fn forwards_help() {
+        assert_eq!(
+            forwarded(&["stellar", "contract", "bindings", "typescript", "--help"]),
+            Some(vec!["--help".into()])
+        );
+    }
+
+    #[test]
+    fn ignores_other_commands() {
+        assert_eq!(
+            forwarded(&["stellar", "contract", "bindings", "rust", "--wasm", "x"]),
+            None
+        );
+        assert_eq!(forwarded(&["stellar", "contract", "build"]), None);
+        assert_eq!(forwarded(&["stellar", "typescript"]), None);
+    }
+
+    #[test]
+    fn opt_in_values() {
+        for v in ["true", "TRUE", "1", "yes", "on"] {
+            assert!(is_enabled(v), "{v}");
+        }
+        for v in ["", "false", "0", "no", "off"] {
+            assert!(!is_enabled(v), "{v}");
+        }
     }
 }
