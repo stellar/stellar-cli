@@ -27,6 +27,8 @@ pub fn unprefixed() -> Vec<&'static str> {
         "SIGN_WITH_KEY",
         "SIGN_WITH_LAB",
         "SIGN_WITH_LEDGER",
+        // TODO(native-ts-removal): delete.
+        "TS_BINDINGS_PLUGIN",
     ]
 }
 
@@ -49,6 +51,8 @@ const VISIBLE: &[&str] = &[
     "SEND",
     "SIGN_WITH_LAB",
     "SIGN_WITH_LEDGER",
+    // TODO(native-ts-removal): delete.
+    "TS_BINDINGS_PLUGIN",
 ];
 
 /// Returns true if the key should be concealed in `stellar env` output, i.e. it is not in the
