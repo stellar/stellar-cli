@@ -46,6 +46,8 @@ async fn parse() {
     contract_address_with_alias(sandbox, id).await;
     bytes(sandbox, id).await;
     bytes_n(sandbox, id).await;
+    bytes_n_wrong_length(sandbox, id);
+    bytes_n_as_file(sandbox, id);
     timepoint(sandbox, id).await;
     duration(sandbox, id).await;
     const_enum(sandbox, id).await;
@@ -289,6 +291,41 @@ async fn contract_address_with_alias(sandbox: &TestEnv, id: &str) {
 
 async fn bytes(sandbox: &TestEnv, id: &str) {
     invoke_with_roundtrip(sandbox, id, "bytes", json!("7374656c6c6172")).await;
+}
+
+fn bytes_n_wrong_length(sandbox: &TestEnv, id: &str) {
+    // BytesN<9> needs exactly 18 hex characters. Short input used to be
+    // zero-padded on the left and long input could slip through other routes.
+    for bytes in ["beef", "beeffacebeefface", "beeffacebeefface0000"] {
+        invoke_custom(sandbox, id, "bytes_n")
+            .arg("--bytes_n")
+            .arg(bytes)
+            .assert()
+            .failure();
+    }
+}
+
+fn bytes_n_as_file(sandbox: &TestEnv, id: &str) {
+    let env = &TestEnv::default();
+    let path = env.temp_dir.join("bytes_n.bin");
+    std::fs::write(
+        &path,
+        [0xbe, 0xef, 0xfa, 0xce, 0xbe, 0xef, 0xfa, 0xce, 0x00],
+    )
+    .unwrap();
+    invoke_custom(sandbox, id, "bytes_n")
+        .arg("--bytes_n-file-path")
+        .arg(&path)
+        .assert()
+        .success()
+        .stdout("\"beeffacebeefface00\"\n");
+
+    std::fs::write(&path, [0xbe, 0xef, 0xfa, 0xce]).unwrap();
+    invoke_custom(sandbox, id, "bytes_n")
+        .arg("--bytes_n-file-path")
+        .arg(&path)
+        .assert()
+        .failure();
 }
 
 async fn bytes_n(sandbox: &TestEnv, id: &str) {

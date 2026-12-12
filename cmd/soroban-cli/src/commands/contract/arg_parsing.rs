@@ -385,6 +385,20 @@ fn parse_file_argument(
             file_path: arg_path.clone(),
             error: e.to_string(),
         })?;
+        if let ScSpecTypeDef::BytesN(n) = type_def {
+            soroban_spec_tools::check_bytesn_len(n.n, bytes.len()).map_err(|error| {
+                Error::CannotParseArg {
+                    arg: name.to_string(),
+                    error,
+                    expected_type: expected_type_name.clone(),
+                    received_value: format!("{} bytes from file", bytes.len()),
+                    suggestion: format!(
+                        "The file must contain exactly {} raw bytes for this argument",
+                        n.n
+                    ),
+                }
+            })?;
+        }
         ScVal::try_from(&bytes).map_err(|()| Error::CannotParseArg {
             arg: name.to_string(),
             error: soroban_spec_tools::Error::Unknown,
@@ -985,6 +999,37 @@ fn resolve_aliases_in_union(
 mod tests {
     use super::*;
     use stellar_xdr::{ScSpecTypeBytesN, ScSpecTypeDef, ScSpecTypeOption, ScSpecTypeVec};
+
+    #[test]
+    fn bytesn_file_argument_must_match_length() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::config::Args::default();
+        let print = Print::new(false);
+        let spec = Spec::default();
+        let t = ScSpecTypeDef::BytesN(ScSpecTypeBytesN { n: 4 });
+        let parse = |contents: &[u8]| {
+            let path = dir.path().join("arg.bin");
+            std::fs::write(&path, contents).unwrap();
+            parse_file_argument("arg", &path, &t, get_type_name(&t), &spec, &config, &print)
+        };
+
+        assert!(matches!(
+            parse(&[0xbe, 0xef, 0xfa, 0xce]),
+            Ok(ScVal::Bytes(b)) if b.as_slice() == [0xbe, 0xef, 0xfa, 0xce]
+        ));
+        assert!(matches!(
+            parse(&[0xbe, 0xef, 0xfa]),
+            Err(Error::CannotParseArg {
+                error: soroban_spec_tools::Error::BytesNLength {
+                    expected: 4,
+                    actual: 3,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(parse(&[0xbe, 0xef, 0xfa, 0xce, 0x00]).is_err());
+    }
 
     #[test]
     fn command_prefix_renders_program_and_subcommand() {
