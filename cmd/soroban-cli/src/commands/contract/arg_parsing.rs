@@ -542,6 +542,15 @@ pub fn output_to_string(
     Ok(TxnResult::Res(res_str))
 }
 
+/// Renders a result without the contract's spec, for when it doesn't match
+/// the declared return type.
+pub fn raw_output_to_string(res: &ScVal) -> String {
+    soroban_spec_tools::to_json(res).map_or_else(
+        |_| format!("{res:?}"),
+        |value| soroban_spec_tools::terminal_json::value_to_string(&value),
+    )
+}
+
 fn resolve_address(
     addr_or_alias: &str,
     config: &config::Args,
