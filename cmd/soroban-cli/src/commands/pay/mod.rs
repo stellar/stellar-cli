@@ -242,6 +242,8 @@ impl Cmd {
         )?;
         let (accepted, req) = challenge.select_stellar(&network.network_passphrase)?;
         let asset = payment::parse_asset(&req.asset)?;
+        let pay_to = payment::parse_pay_to(&req.pay_to)?;
+        let payer = payment::resolve_payer(&config)?;
         let amount = req.amount_raw()?;
 
         // 3. Enforce the spend cap before signing.
@@ -261,8 +263,9 @@ impl Cmd {
         // 4. Build + simulate + authorization-sign the transfer into a proof.
         let transaction = payment::build_transfer(
             &config,
+            &payer,
             asset,
-            &req.pay_to,
+            &pay_to,
             amount,
             req.max_timeout_seconds,
             quiet,
@@ -283,7 +286,7 @@ impl Cmd {
         let paid = match http::get(&initial.url, Some(&payment_signature)).await {
             Ok(paid) => paid,
             Err(source) => {
-                let payer = config.source_account()?.to_string();
+                let payer = payer.to_string();
                 let account =
                     crate::utils::explorer_url_for_account(&network, &payer).unwrap_or(payer);
                 return Err(Error::PaymentOutcomeUnknown { source, account });

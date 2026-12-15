@@ -8,10 +8,10 @@
 
 use crate::{
     commands::{contract::invoke, global, token::args::format_decimal},
-    config::{self, UnresolvedMuxedAccount},
+    config,
     utils::{contract_id_from_str, XDR_DEPTH_LIMIT},
     xdr::{
-        Limits, MuxedAccount, Preconditions, TimeBounds, TimePoint, Transaction,
+        self, AccountId, Limits, MuxedAccount, Preconditions, TimeBounds, TimePoint, Transaction,
         TransactionEnvelope, TransactionV1Envelope, VecM, WriteXdr,
     },
 };
@@ -57,6 +57,9 @@ pub enum Error {
     #[error("the payment option's asset `{0}` is not a valid contract id")]
     InvalidAsset(String),
 
+    #[error("the payment option's pay-to `{0}` is not an account or contract address")]
+    InvalidPayTo(String),
+
     #[error("muxed (M…) accounts are not yet supported as the paying account")]
     MuxedNotSupported,
 
@@ -93,6 +96,7 @@ impl Error {
             Error::Xdr(_) => "internal",
             Error::InvalidDecimals { .. } => "invalid_decimals",
             Error::InvalidAsset(_) => "invalid_asset",
+            Error::InvalidPayTo(_) => "invalid_pay_to",
             Error::MuxedNotSupported => "unsupported",
             Error::PayerMissingTrustline { .. } => "payer_missing_trustline",
             Error::InsufficientBalance { .. } => "insufficient_balance",
@@ -187,18 +191,27 @@ fn invoke_cmd(
     }
 }
 
-/// The paying account as an argument string that resolves both to an on-chain
-/// address and to a signing key: the original alias/secret when given that way,
-/// otherwise the resolved `G…` address (matched to a stored identity by public
-/// key). Rejects muxed accounts, which can't yet source or sign.
-fn paying_account_arg(config: &config::Args) -> Result<String, Error> {
-    if matches!(config.source_account()?, MuxedAccount::MuxedEd25519(_)) {
+/// Resolve the paying account once, to its `G…` address. Rejects muxed
+/// accounts, which can't yet source or sign.
+pub fn resolve_payer(config: &config::Args) -> Result<AccountId, Error> {
+    let account = config.source_account()?;
+    if matches!(account, MuxedAccount::MuxedEd25519(_)) {
         return Err(Error::MuxedNotSupported);
     }
-    Ok(match &config.source_account {
-        UnresolvedMuxedAccount::AliasOrSecret(s) => s.clone(),
-        UnresolvedMuxedAccount::Resolved(_) => config.source_account()?.to_string(),
-    })
+    Ok(account.account_id())
+}
+
+/// The server's `payTo`, which must be an account (`G…`) or contract (`C…`)
+/// address. Anything else, such as an alias, is rejected so a server can't make
+/// the payment resolve against the user's local identities or contract aliases.
+pub fn parse_pay_to(pay_to: &str) -> Result<String, Error> {
+    match stellar_strkey::Strkey::from_string(pay_to) {
+        Ok(
+            key @ (stellar_strkey::Strkey::PublicKeyEd25519(_)
+            | stellar_strkey::Strkey::Contract(_)),
+        ) => Ok(format!("{key}")),
+        _ => Err(Error::InvalidPayTo(pay_to.to_string())),
+    }
 }
 
 /// Call a read-only token `function` and return its output with any JSON string
@@ -248,8 +261,10 @@ pub async fn read_decimals(
 
 /// Build, simulate, and authorization-sign the `transfer`, returning the
 /// base64-encoded transaction to carry in the x402 payment proof.
+#[allow(clippy::too_many_arguments)]
 pub async fn build_transfer(
     config: &config::Args,
+    payer: &AccountId,
     asset: stellar_strkey::Contract,
     pay_to: &str,
     amount: i128,
@@ -263,18 +278,18 @@ pub async fn build_transfer(
     let latest_ledger = client.get_latest_ledger().await?.sequence;
     let expiration_ledger = latest_ledger.saturating_add(expiry_ledgers(max_timeout_seconds));
 
-    let from = paying_account_arg(config)?;
-    let payer = config.source_account()?.to_string();
+    let payer_address = xdr::ScAddress::Account(payer.clone());
+    let payer = payer.to_string();
     let cmd = invoke_cmd(
         config,
         asset,
         "transfer",
-        vec![from, pay_to.to_string(), amount.to_string()],
+        vec![payer.clone(), pay_to.to_string(), amount.to_string()],
         invoke::Send::Yes,
     );
 
     let tx = match cmd
-        .build_payment_authorization(config, expiration_ledger, quiet, no_cache)
+        .build_payment_authorization(config, &payer_address, expiration_ledger, quiet, no_cache)
         .await
     {
         Ok(tx) => tx,
@@ -388,6 +403,63 @@ pub fn parse_asset(asset: &str) -> Result<stellar_strkey::Contract, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::UnresolvedMuxedAccount;
+
+    const SECRET_KEY: &str = "SBF5HLRREHMS36XZNTUSKZ6FTXDZGNXOHF4EXKUL5UCWZLPBX3NGJ4BH";
+    const SEED_PHRASE: &str =
+        "illness spike retreat truth genius clock brain pass fit cave bargain toe";
+
+    fn config_with_source(source: &str) -> config::Args {
+        config::Args {
+            source_account: UnresolvedMuxedAccount::AliasOrSecret(source.to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn payer_is_the_address_for_a_secret_key_source() {
+        let payer = resolve_payer(&config_with_source(SECRET_KEY)).unwrap();
+        assert_eq!(
+            payer.to_string(),
+            "GAREAZZQWHOCBJS236KIE3AWYBVFLSBK7E5UW3ICI3TCRWQKT5LNLCEZ"
+        );
+    }
+
+    #[test]
+    fn payer_is_the_address_for_a_seed_phrase_source() {
+        let payer = resolve_payer(&config_with_source(SEED_PHRASE)).unwrap();
+        assert_eq!(
+            payer.to_string(),
+            "GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6"
+        );
+    }
+
+    #[test]
+    fn pay_to_accepts_account_and_contract_addresses() {
+        for address in [
+            "GAREAZZQWHOCBJS236KIE3AWYBVFLSBK7E5UW3ICI3TCRWQKT5LNLCEZ",
+            "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+        ] {
+            assert_eq!(parse_pay_to(address).unwrap(), address);
+        }
+    }
+
+    #[test]
+    fn pay_to_rejects_anything_but_an_address() {
+        for pay_to in [
+            "default",
+            "native",
+            SECRET_KEY,
+            SEED_PHRASE,
+            "MA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJUAAAAAAAAAAAACJUQ",
+            "",
+        ] {
+            assert!(
+                matches!(parse_pay_to(pay_to), Err(Error::InvalidPayTo(_))),
+                "accepted {pay_to:?}"
+            );
+        }
+    }
 
     #[test]
     fn payment_timeout_is_capped() {
