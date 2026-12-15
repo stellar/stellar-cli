@@ -11,7 +11,7 @@ export SHA=$(git rev-parse HEAD)
 
 ```bash
 stellar contract build \
-    --manifest-path ./contracts/hello-world/Cargo.toml \
+    --manifest-path ./cmd/crates/soroban-test/tests/fixtures/test-wasms/hello_world/Cargo.toml \
     --meta source_repo=github:stellar/stellar-cli \
     --meta commit_sha=$SHA
 ```
@@ -20,14 +20,14 @@ You can then use `stellar contract info meta` to see the meta data:
 
 ```bash
 stellar contract info meta \
-  --wasm target/wasm32v1-none/release/hello_world.wasm
+  --wasm target/wasm32v1-none/release/test_hello_world.wasm
 ```
 
 ```bash cookbooktest.ignore=""
 Contract meta:
- • rsver: 1.100.1 (Rust version)
- • rssdkver: 30.0.0#414dd7dd95e6798db7d23899f94187017e41077d (Soroban SDK version and its commit hash)
- • cliver: 30.0.1#f2a7b74175c34585f3b30a1abf42a2d41cbcc390
+ • rsver: 1.91.0 (Rust version)
+ • rssdkver: 23.0.1#510d3feb724c2b01d7e7ab7652f03b9f8efc3f35 (Soroban SDK version and its commit hash)
+ • cliver: 23.1.4#v20.0.0-646-g70895dd66fb7dbf2f4c2a81cf38546512ba4198e-dirty
  • source_repo: github:stellar/stellar-cli
  • commit_sha: c6f881689d3f4936cb3262089eb70142e9ca9c91
 ```

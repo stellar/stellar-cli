@@ -14,7 +14,7 @@ stellar contract extend \
     --durability persistent
 ```
 
-This example uses 535,679 ledgers as the new archival TTL. This corresponds to roughly 30 days (averaging 5 second ledger close times). The largest value you can use is one ledger less than the network's maximum entry TTL, which is the `max_entry_ttl` value in the output of `stellar network settings`.
+This example uses 535,679 ledgers as the new archival TTL. This corresponds to roughly 30 days (averaging 5 second ledger close times).
 
 If you do not have the compiled binary on your local machine, you can still use the CLI to extend the bytecode TTL. You'll need to know the Wasm hash of the installed contract code:
 
@@ -29,6 +29,6 @@ stellar contract extend \
 
 <Info>
 
-You can learn more about finding the correct Wasm hash for a contract instance in [Retrieve a contract code ledger entry](/docs/build/guides/rpc/retrieve-contract-code).
+You can learn more about finding the correct Wasm hash for a contract instance [here (JavaScript)](/docs/build/guides/rpc/retrieve-contract-code-js) and [here (Python)](/docs/build/guides/rpc/retrieve-contract-code-python).
 
 </Info>
