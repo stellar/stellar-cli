@@ -21,12 +21,12 @@ stellar contract restore \
     --source S... \
     --network testnet \
     --id C... \
-    --key-xdr AAAABgAAAAHXkotywnA8z+r365/0701QSlWouXn8m0UOoshCtNHOYQAAAA4AAAAHQmFsYW5jZQAAAAAB \
+    --key-xdr "$(stellar xdr encode --type ScVal '{"vec":[{"symbol":"Balance"},{"address":"G..."}]}')" \
     --durability persistent
 ```
 
 <Info>
 
-Be sure to check out our [guide on creating XDR ledger keys](/docs/build/guides/rpc/generate-ledger-keys-python) for help generating them.
+The `--key-xdr` option takes the storage key on its own, as an `ScVal`, not a whole `LedgerKey`. The [stellar xdr encode](/docs/tools/cli/stellar-cli#stellar-xdr-encode) command builds one from JSON.
 
 </Info>

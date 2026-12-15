@@ -5,7 +5,7 @@ description: Send XLM, stellar classic, or a soroban asset using the Stellar CLI
 
 To send payments and work with assets using the Stellar CLI, follow these steps:
 
-1. Set your preferred network. For this guide, we will use `testnet`. A list of available networks can be found [here](/docs/networks)
+1. Set your preferred network. For this guide, we will use `testnet`. A list of available networks can be found [here](/docs/networks).
 
 ```bash
 stellar network use testnet
@@ -41,14 +41,14 @@ stellar contract id asset --asset native
 stellar keys address bob
 ```
 
-5. Send 100 XLM from Alice to Bob:
+5. Send 100 XLM from Alice to Bob. The asset contract takes the amount in stroops (1 XLM = 10,000,000 stroops), so 100 XLM is `1000000000`:
 
 ```bash
 stellar keys use alice
 ```
 
 ```bash
-stellar contract invoke --id <ASSET_CONTRACT_ID> -- transfer --to bob --from alice --amount 100
+stellar contract invoke --id <ASSET_CONTRACT_ID> -- transfer --to bob --from alice --amount 1000000000
 ```
 
 6. Check account balance:
