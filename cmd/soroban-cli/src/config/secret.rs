@@ -138,7 +138,17 @@ pub fn looks_like_secret(value: &str) -> bool {
     // cost is that a nonsensical space-containing input is not named in the
     // error, which is harmless: it could never resolve anyway.
     let mnemonic_shaped = value.split_whitespace().count() >= 2;
-    strkey_shaped || mnemonic_shaped
+    strkey_shaped || mnemonic_shaped || is_secret_key_with_bad_prefix(value)
+}
+
+/// Whether `value` is a valid secret key once its first character is replaced
+/// with, or prefixed by, `S`. The checksum covers the version byte, so a
+/// mistyped contract id or public key never matches.
+fn is_secret_key_with_bad_prefix(value: &str) -> bool {
+    let replaced = value
+        .get(1..)
+        .is_some_and(|rest| PrivateKey::from_string(&format!("S{rest}")).is_ok());
+    replaced || PrivateKey::from_string(&format!("S{value}")).is_ok()
 }
 
 impl FromStr for Secret {
@@ -344,6 +354,25 @@ mod tests {
         // detection: a leading space would otherwise fail the `S`-prefix check.
         assert!(looks_like_secret(&format!(" {TEST_SECRET_KEY}")));
         assert!(looks_like_secret(&format!("{TEST_SECRET_KEY} ")));
+    }
+
+    #[test]
+    fn looks_like_secret_matches_secret_key_with_mistyped_or_missing_prefix() {
+        let rest = &TEST_SECRET_KEY[1..];
+        for prefix in ["T", "A", "G", "C", "s"] {
+            let mistyped = format!("{prefix}{rest}");
+            assert!(looks_like_secret(&mistyped), "{mistyped}");
+        }
+        assert!(looks_like_secret(rest));
+    }
+
+    #[test]
+    fn looks_like_secret_rejects_mistyped_ids() {
+        assert!(!looks_like_secret(
+            "CA3D5KRYM6CB7OWQ6TWYRR3Z4T7GNZLKERYNZGGA5SOAOPIFY6YQGAXF"
+        ));
+        assert!(!looks_like_secret(&format!("X{}", &TEST_PUBLIC_KEY[1..])));
+        assert!(!looks_like_secret(&TEST_PUBLIC_KEY[1..]));
     }
 
     #[test]
