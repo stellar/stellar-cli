@@ -136,7 +136,7 @@ fn reads_parent_resolution_from_config_home_set_in_cwd_env_file() {
     let cwd = nested_cwd_with_parent_env(&e, "STELLAR_CONTRACT_ID=parentid\n");
     std::fs::write(
         cwd.join(".env"),
-        format!("STELLAR_CONFIG_HOME={}\n", config_home.display()),
+        format!("STELLAR_CONFIG_HOME='{}'\n", config_home.display()),
     )
     .unwrap();
 
@@ -160,7 +160,7 @@ fn ignores_parent_resolution_from_config_home_set_in_parent_env_file() {
     let cwd = nested_cwd_with_parent_env(
         &e,
         &format!(
-            "STELLAR_CONFIG_HOME={}\nSTELLAR_NETWORK=dotenvnet\n",
+            "STELLAR_CONFIG_HOME='{}'\nSTELLAR_NETWORK=dotenvnet\n",
             config_home.display()
         ),
     );
@@ -181,7 +181,7 @@ fn honors_config_home_set_in_parent_env_file_when_parent_resolution_is_unset() {
     write_config(&config_home, "[defaults]\nnetwork = \"dotenvconfignet\"\n");
     let cwd = nested_cwd_with_parent_env(
         &e,
-        &format!("STELLAR_CONFIG_HOME={}\n", config_home.display()),
+        &format!("STELLAR_CONFIG_HOME='{}'\n", config_home.display()),
     );
 
     e.new_assert_cmd("env")

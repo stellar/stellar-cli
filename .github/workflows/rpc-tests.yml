@@ -28,9 +28,14 @@ jobs:
           - sys: ${{ github.event_name != 'push' && !startsWith(github.ref_name, 'release/') && 'ubuntu-jammy-8-cores-arm64' }}
           - sys: ${{ github.event_name != 'push' && !startsWith(github.ref_name, 'release/') && 'macos-15-large' }}
     runs-on: ${{ matrix.sys }}
-    env:
-      TEST_THREADS: ${{ contains(matrix.sys, 'macos') && '2' || '4' }} # macOS has limited resources
     steps:
+      # Start Colima before stellar/quickstart, which would otherwise give the
+      # VM every host CPU and all memory, starving cargo and the tests.
+      - name: Start Colima
+        if: runner.os == 'macOS'
+        run: |
+          brew install colima docker
+          colima start --arch x86_64 --vm-type=vz --cpu 4 --memory 8
       - uses: stellar/quickstart@main
         with:
           tag: latest
@@ -55,4 +60,4 @@ jobs:
       - run: make build-test-wasms
       - run:
           RUST_BACKTRACE=1 cargo test --features it --package soroban-test --test it --
-          integration --test-threads=$TEST_THREADS
+          integration --test-threads=4
