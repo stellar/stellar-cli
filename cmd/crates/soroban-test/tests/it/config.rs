@@ -840,6 +840,19 @@ fn malformed_rpc_header_error_does_not_expose_secret() {
 }
 
 #[test]
+fn env_escapes_control_characters_in_source() {
+    let sandbox = TestEnv::default();
+    sandbox
+        .new_assert_cmd("env")
+        .env("STELLAR_RPC_URL", "https://rpc.example")
+        .env("STELLAR_RPC_URL_SOURCE", "\x1b[31mINJECTED\x1b[0m")
+        .assert()
+        .stdout(predicate::str::contains("# \\x1b[31mINJECTED\\x1b[0m"))
+        .stdout(predicate::str::contains("\x1b").not())
+        .success();
+}
+
+#[test]
 fn env_does_not_display_rpc_headers() {
     let sandbox = TestEnv::default();
     sandbox
