@@ -58,9 +58,21 @@ STELLAR_NETWORK, STELLAR_RPC_URL and STELLAR_NETWORK_PASSPHRASE"#
     InvalidHeader,
 }
 
-#[derive(Debug, clap::Args, Clone, Default)]
-#[group(id = "network-args")]
+#[derive(Debug, Clone, Default)]
 pub struct Args {
+    pub rpc_url: Option<String>,
+    pub rpc_headers: Vec<String>,
+    pub network_passphrase: Option<String>,
+    pub network: Option<String>,
+}
+
+// The command-line definition of `Args`. It's parsed through this type so
+// that `Args` can see where each value came from: a `--network` passed on the
+// command line takes precedence over an RPC URL and passphrase that came from
+// the environment.
+#[derive(clap::Args)]
+#[group(id = "network-args")]
+struct Flags {
     /// RPC server endpoint
     #[arg(
         long = "rpc-url",
@@ -68,7 +80,7 @@ pub struct Args {
         help_heading = HEADING_RPC,
         hide_env_values = true,
     )]
-    pub rpc_url: Option<String>,
+    rpc_url: Option<String>,
     /// RPC Header(s) to include in requests to the RPC provider, example: "X-API-Key: abc123". Multiple headers can be added by passing the option multiple times.
     #[arg(
         long = "rpc-header",
@@ -79,14 +91,14 @@ pub struct Args {
         value_delimiter = '\n',
         hide_env_values = true,
     )]
-    pub rpc_headers: Vec<String>,
+    rpc_headers: Vec<String>,
     /// Network passphrase to sign the transaction sent to the rpc server
     #[arg(
         long = "network-passphrase",
         env = "STELLAR_NETWORK_PASSPHRASE",
         help_heading = HEADING_RPC,
     )]
-    pub network_passphrase: Option<String>,
+    network_passphrase: Option<String>,
     /// Name of network to use from config
     #[arg(
         long,
@@ -94,7 +106,52 @@ pub struct Args {
         env = "STELLAR_NETWORK",
         help_heading = HEADING_RPC,
     )]
-    pub network: Option<String>,
+    network: Option<String>,
+}
+
+impl clap::FromArgMatches for Args {
+    fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        let Flags {
+            mut rpc_url,
+            rpc_headers,
+            mut network_passphrase,
+            network,
+        } = Flags::from_arg_matches(matches)?;
+
+        let from_cli =
+            |id: &str| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine);
+
+        if from_cli("network") && !from_cli("rpc_url") && !from_cli("network_passphrase") {
+            rpc_url = None;
+            network_passphrase = None;
+        }
+
+        Ok(Self {
+            rpc_url,
+            rpc_headers,
+            network_passphrase,
+            network,
+        })
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
+}
+
+impl clap::Args for Args {
+    fn group_id() -> Option<clap::Id> {
+        Flags::group_id()
+    }
+
+    fn augment_args(cmd: clap::Command) -> clap::Command {
+        Flags::augment_args(cmd)
+    }
+
+    fn augment_args_for_update(cmd: clap::Command) -> clap::Command {
+        Flags::augment_args_for_update(cmd)
+    }
 }
 
 impl Args {
@@ -869,5 +926,103 @@ mod tests {
             !redacted_for_display.contains("supersecret"),
             "redact_url failed to redact a parseable friendbot URL: {redacted_for_display}"
         );
+    }
+
+    mod precedence {
+        use super::super::Args;
+        use crate::test_utils::with_env_guard;
+        use clap::Parser;
+        use serial_test::serial;
+
+        const ENV_VARS: &[&str] = &[
+            "STELLAR_NETWORK",
+            "STELLAR_RPC_URL",
+            "STELLAR_NETWORK_PASSPHRASE",
+            "STELLAR_RPC_HEADERS",
+        ];
+        const ENV_RPC_URL: &str = "https://rpc.example.org";
+        const ENV_PASSPHRASE: &str = "Public Global Stellar Network ; September 2015";
+
+        #[derive(Parser)]
+        struct Cmd {
+            #[command(flatten)]
+            network: Args,
+        }
+
+        fn parse(args: &[&str]) -> Args {
+            Cmd::try_parse_from(std::iter::once("stellar").chain(args.iter().copied()))
+                .unwrap()
+                .network
+        }
+
+        fn with_env(vars: &[(&str, &str)], f: impl FnOnce()) {
+            with_env_guard(ENV_VARS, || {
+                for (key, value) in vars {
+                    std::env::set_var(key, value);
+                }
+                f();
+            });
+        }
+
+        #[test]
+        #[serial]
+        fn network_flag_overrides_rpc_url_and_passphrase_from_env() {
+            with_env(
+                &[
+                    ("STELLAR_RPC_URL", ENV_RPC_URL),
+                    ("STELLAR_NETWORK_PASSPHRASE", ENV_PASSPHRASE),
+                ],
+                || {
+                    let args = parse(&["--network", "testnet"]);
+                    assert_eq!(args.network.as_deref(), Some("testnet"));
+                    assert_eq!(args.rpc_url, None);
+                    assert_eq!(args.network_passphrase, None);
+                },
+            );
+        }
+
+        #[test]
+        #[serial]
+        fn short_network_flag_overrides_rpc_url_from_env() {
+            with_env(&[("STELLAR_RPC_URL", ENV_RPC_URL)], || {
+                let args = parse(&["-n", "testnet"]);
+                assert_eq!(args.network.as_deref(), Some("testnet"));
+                assert_eq!(args.rpc_url, None);
+                assert_eq!(args.network_passphrase, None);
+            });
+        }
+
+        #[test]
+        #[serial]
+        fn rpc_url_and_passphrase_from_env_override_network_from_env() {
+            with_env(
+                &[
+                    ("STELLAR_NETWORK", "testnet"),
+                    ("STELLAR_RPC_URL", ENV_RPC_URL),
+                    ("STELLAR_NETWORK_PASSPHRASE", ENV_PASSPHRASE),
+                ],
+                || {
+                    let args = parse(&[]);
+                    assert_eq!(args.network.as_deref(), Some("testnet"));
+                    assert_eq!(args.rpc_url.as_deref(), Some(ENV_RPC_URL));
+                    assert_eq!(args.network_passphrase.as_deref(), Some(ENV_PASSPHRASE));
+                },
+            );
+        }
+
+        #[test]
+        #[serial]
+        fn rpc_url_flag_is_kept_alongside_network_flag() {
+            with_env(&[("STELLAR_NETWORK_PASSPHRASE", ENV_PASSPHRASE)], || {
+                let args = parse(&[
+                    "--network",
+                    "testnet",
+                    "--rpc-url",
+                    "https://flag.example.org",
+                ]);
+                assert_eq!(args.rpc_url.as_deref(), Some("https://flag.example.org"));
+                assert_eq!(args.network_passphrase.as_deref(), Some(ENV_PASSPHRASE));
+            });
+        }
     }
 }
