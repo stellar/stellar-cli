@@ -59,6 +59,25 @@ pub struct Response {
 }
 
 impl Response {
+    #[cfg(test)]
+    pub fn new(status: u16, headers: &[(&str, String)], body: &[u8]) -> Self {
+        let headers = headers
+            .iter()
+            .map(|(name, value)| {
+                (
+                    reqwest::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                    value.parse().unwrap(),
+                )
+            })
+            .collect();
+        Self {
+            url: "http://127.0.0.1:1".to_string(),
+            status,
+            headers,
+            body: body.to_vec(),
+        }
+    }
+
     /// Read a response header by (case-insensitive) name, if present and valid
     /// UTF-8.
     #[must_use]

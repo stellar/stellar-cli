@@ -116,13 +116,16 @@ pub enum Error {
         body: String,
     },
 
-    #[error("the payment was rejected (status {status}): {reason}{}", check_transaction(.transaction.as_ref()))]
-    PaymentRejected {
+    #[error(
+        "the server didn't confirm the payment (status {status}): {reason}; \
+         the payment may have settled, so check {check} before retrying"
+    )]
+    PaymentUnconfirmed {
         status: u16,
         reason: String,
-        /// The transaction the facilitator reported, as an explorer link when
-        /// the network has one, else its hash.
-        transaction: Option<String>,
+        /// The transaction the facilitator reported, else the payer's account,
+        /// as an explorer link when the network has one.
+        check: String,
     },
 
     #[error(
@@ -136,12 +139,6 @@ pub enum Error {
         /// The payer's explorer page when the network has one, else its address.
         account: String,
     },
-}
-
-fn check_transaction(transaction: Option<&String>) -> String {
-    transaction
-        .map(|tx| format!("; check {tx} before retrying"))
-        .unwrap_or_default()
 }
 
 impl Error {
@@ -158,8 +155,9 @@ impl Error {
             Error::Serde(_) => "internal",
             Error::Io(_) => "io",
             Error::UnexpectedStatus { .. } => "unexpected_status",
-            Error::PaymentRejected { .. } => "payment_rejected",
-            Error::PaymentOutcomeUnknown { .. } => "payment_outcome_unknown",
+            Error::PaymentOutcomeUnknown { .. } | Error::PaymentUnconfirmed { .. } => {
+                "payment_outcome_unknown"
+            }
             Error::ConflictingMaxAmounts => "conflicting_max_amounts",
         }
     }
@@ -283,26 +281,17 @@ impl Cmd {
         // 6. Replay the request with the proof to settle and fetch the resource,
         //    sending it to the URL that asked for payment, after any redirects.
         output.readable(|print| print.globeln("Submitting payment…"));
+        let payer = payer.to_string();
         let paid = match http::get(&initial.url, Some(&payment_signature)).await {
             Ok(paid) => paid,
             Err(source) => {
-                let payer = payer.to_string();
-                let account =
-                    crate::utils::explorer_url_for_account(&network, &payer).unwrap_or(payer);
+                let account = account_ref(&network, &payer);
                 return Err(Error::PaymentOutcomeUnknown { source, account });
             }
         };
-        if !(200..300).contains(&paid.status) {
-            return Err(payment_rejected(&network, &paid));
-        }
 
         // 7. Decode the settlement and build the receipt.
-        let settlement = paid_settlement(
-            &output,
-            &network,
-            paid.status,
-            paid.header(challenge::PAYMENT_RESPONSE_HEADER).as_deref(),
-        )?;
+        let settlement = paid_settlement(&output, &network, &payer, &paid)?;
         let tx_hash = settlement.and_then(|s| s.transaction);
         let explorer_url = tx_hash
             .as_deref()
@@ -361,59 +350,65 @@ impl Cmd {
     }
 }
 
-/// The error for a paid request the server didn't accept, with the reason the
-/// server or facilitator gave and any transaction it reported.
-fn payment_rejected(network: &network::Network, paid: &http::Response) -> Error {
-    let settlement = paid.header(challenge::PAYMENT_RESPONSE_HEADER);
-    let reason = challenge::rejection_reason(
-        settlement.as_deref(),
-        paid.header(challenge::PAYMENT_REQUIRED_HEADER).as_deref(),
-    )
-    .unwrap_or_else(|| paid.body_string());
-    let transaction = settlement
-        .and_then(|header| Settlement::parse(&header).ok())
-        .and_then(|s| s.transaction)
-        .map(|hash| transaction_ref(network, &hash));
-    Error::PaymentRejected {
-        status: paid.status,
-        reason,
-        transaction,
-    }
-}
-
-/// Decode the settlement on a successful paid response. A settlement the
-/// facilitator reports as failed is an error. A malformed one only warns: the
-/// payment may still have gone through, so the paid resource is still returned.
+/// Decode the reply to the paid request. Once the proof is sent, a failure
+/// never means the payment didn't happen: the facilitator may have settled
+/// before the server replied, or the server may submit the signed payment
+/// later, while it's still valid. So every failure is reported as unconfirmed.
+/// A malformed settlement on a success only warns: the payment may still have
+/// gone through, so the paid resource is still returned.
 fn paid_settlement(
     output: &Output,
     network: &network::Network,
-    status: u16,
-    header: Option<&str>,
+    payer: &str,
+    paid: &http::Response,
 ) -> Result<Option<Settlement>, Error> {
-    let Some(header) = header else {
-        return Ok(None);
-    };
-    let settlement = match Settlement::parse(header) {
-        Ok(settlement) => settlement,
-        Err(e) => {
-            output.print().warnln(format!(
-                "{e}; the payment may have settled, but there's no receipt"
-            ));
-            return Ok(None);
+    let header = paid.header(challenge::PAYMENT_RESPONSE_HEADER);
+    let succeeded = (200..300).contains(&paid.status);
+
+    let settlement = match header.as_deref().map(Settlement::parse) {
+        None => None,
+        Some(Ok(settlement)) => Some(settlement),
+        Some(Err(e)) => {
+            if succeeded {
+                output.print().warnln(format!(
+                    "{e}; the payment may have settled, but there's no receipt"
+                ));
+            }
+            None
         }
     };
-    if let Some(reason) = settlement.failure() {
-        let transaction = settlement
-            .transaction
-            .as_deref()
-            .map(|hash| transaction_ref(network, hash));
-        return Err(Error::PaymentRejected {
-            status,
-            reason,
-            transaction,
-        });
+    let failure = settlement.as_ref().and_then(Settlement::failure);
+    if succeeded && failure.is_none() {
+        return Ok(settlement);
     }
-    Ok(Some(settlement))
+
+    let check = settlement.and_then(|s| s.transaction).map_or_else(
+        || account_ref(network, payer),
+        |hash| transaction_ref(network, &hash),
+    );
+    Err(Error::PaymentUnconfirmed {
+        status: paid.status,
+        reason: failure
+            .or_else(|| verification_failure(paid))
+            .unwrap_or_else(|| paid.body_string()),
+        check,
+    })
+}
+
+/// The verification failure a `402` reports in a fresh `PAYMENT-REQUIRED`
+/// challenge.
+fn verification_failure(paid: &http::Response) -> Option<String> {
+    if paid.status != PAYMENT_REQUIRED_STATUS {
+        return None;
+    }
+    paid.header(challenge::PAYMENT_REQUIRED_HEADER)
+        .and_then(|header| Challenge::parse(Some(&header), b"").ok())
+        .and_then(|challenge| challenge.error)
+}
+
+/// An account's explorer page when the network has one, else its address.
+fn account_ref(network: &network::Network, account: &str) -> String {
+    crate::utils::explorer_url_for_account(network, account).unwrap_or_else(|| account.to_string())
 }
 
 /// A transaction's explorer page when the network has one, else its hash.
@@ -536,56 +531,176 @@ mod tests {
         base64::engine::general_purpose::STANDARD.encode(settlement.to_string())
     }
 
+    const PAYER: &str = "GAREAZZQWHOCBJS236KIE3AWYBVFLSBK7E5UW3ICI3TCRWQKT5LNLCEZ";
+    const CHECK_PAYER: &str = "; the payment may have settled, so check \
+         https://stellar.expert/explorer/testnet/account/\
+         GAREAZZQWHOCBJS236KIE3AWYBVFLSBK7E5UW3ICI3TCRWQKT5LNLCEZ before retrying";
+
+    fn paid(status: u16, headers: &[(&str, String)], body: &str) -> http::Response {
+        http::Response::new(status, headers, body.as_bytes())
+    }
+
+    fn settle(
+        status: u16,
+        headers: &[(&str, String)],
+        body: &str,
+    ) -> Result<Option<Settlement>, Error> {
+        let output = Output::new(OutputFormat::Text.into(), true);
+        paid_settlement(&output, &testnet(), PAYER, &paid(status, headers, body))
+    }
+
     #[test]
     fn malformed_settlement_still_returns_the_resource() {
-        let output = Output::new(OutputFormat::Text.into(), true);
+        let headers = [(
+            challenge::PAYMENT_RESPONSE_HEADER,
+            "not base64 json".to_string(),
+        )];
 
-        assert!(
-            paid_settlement(&output, &testnet(), 200, Some("not base64 json"))
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn failed_settlement_is_rejected() {
-        let output = Output::new(OutputFormat::Text.into(), true);
-        let header = encoded(&json!({"success": false, "errorReason": "insufficient_funds"}));
-
-        let err = paid_settlement(&output, &testnet(), 200, Some(&header)).unwrap_err();
-
-        assert_eq!(err.error_type(), "payment_rejected");
-    }
-
-    #[test]
-    fn pending_settlement_names_its_transaction() {
-        let output = Output::new(OutputFormat::Text.into(), true);
-        let header = encoded(&json!({
-            "success": false,
-            "errorReason": "settlement_pending",
-            "transaction": "abc"
-        }));
-
-        let err = paid_settlement(&output, &testnet(), 200, Some(&header)).unwrap_err();
-
-        assert_eq!(
-            err.to_string(),
-            "the payment was rejected (status 200): settlement_pending; \
-             check https://stellar.expert/explorer/testnet/tx/abc before retrying"
-        );
+        assert!(settle(200, &headers, "paid").unwrap().is_none());
     }
 
     #[test]
     fn settlement_is_decoded() {
-        let output = Output::new(OutputFormat::Text.into(), true);
-        let header = encoded(&json!({"success": true, "transaction": "abc"}));
+        let headers = [(
+            challenge::PAYMENT_RESPONSE_HEADER,
+            encoded(&json!({"success": true, "transaction": "abc"})),
+        )];
 
-        let settlement = paid_settlement(&output, &testnet(), 200, Some(&header)).unwrap();
+        let settlement = settle(200, &headers, "paid").unwrap();
 
         assert_eq!(
             settlement.and_then(|s| s.transaction).as_deref(),
             Some("abc")
         );
+    }
+
+    #[test]
+    fn new_challenge_after_payment_may_have_settled() {
+        let mut challenge = testnet_challenge();
+        challenge["error"] = json!("invalid_exact_stellar_payload_malformed");
+        let headers = [(challenge::PAYMENT_REQUIRED_HEADER, encoded(&challenge))];
+
+        let err = settle(402, &headers, "{}").unwrap_err();
+
+        assert_eq!(err.error_type(), "payment_outcome_unknown");
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "the server didn't confirm the payment (status 402): \
+                 invalid_exact_stellar_payload_malformed{CHECK_PAYER}"
+            )
+        );
+    }
+
+    #[test]
+    fn failed_settlement_on_a_402_may_have_settled() {
+        let headers = [(
+            challenge::PAYMENT_RESPONSE_HEADER,
+            encoded(&json!({
+                "success": false,
+                "errorReason": "Facilitator settle failed (502)",
+                "transaction": ""
+            })),
+        )];
+
+        let err = settle(402, &headers, "{}").unwrap_err();
+
+        assert_eq!(err.error_type(), "payment_outcome_unknown");
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "the server didn't confirm the payment (status 402): \
+                 Facilitator settle failed (502){CHECK_PAYER}"
+            )
+        );
+    }
+
+    #[test]
+    fn failed_settlement_on_a_success_may_have_settled() {
+        let headers = [(
+            challenge::PAYMENT_RESPONSE_HEADER,
+            encoded(&json!({"success": false, "errorReason": "insufficient_funds"})),
+        )];
+
+        let err = settle(200, &headers, "paid").unwrap_err();
+
+        assert_eq!(err.error_type(), "payment_outcome_unknown");
+        assert_eq!(
+            err.to_string(),
+            format!("the server didn't confirm the payment (status 200): insufficient_funds{CHECK_PAYER}")
+        );
+    }
+
+    #[test]
+    fn failed_settlement_names_its_transaction() {
+        let headers = [(
+            challenge::PAYMENT_RESPONSE_HEADER,
+            encoded(&json!({
+                "success": false,
+                "errorReason": "settlement_pending",
+                "transaction": "abc"
+            })),
+        )];
+
+        let err = settle(200, &headers, "paid").unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "the server didn't confirm the payment (status 200): settlement_pending; \
+             the payment may have settled, so check \
+             https://stellar.expert/explorer/testnet/tx/abc before retrying"
+        );
+    }
+
+    #[test]
+    fn server_error_may_have_settled() {
+        let err = settle(
+            502,
+            &[],
+            r#"{"error":"Facilitator settle request timed out"}"#,
+        )
+        .unwrap_err();
+
+        assert_eq!(err.error_type(), "payment_outcome_unknown");
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "the server didn't confirm the payment (status 502): \
+                 {{\"error\":\"Facilitator settle request timed out\"}}{CHECK_PAYER}"
+            )
+        );
+    }
+
+    #[test]
+    fn payment_required_without_a_challenge_may_have_settled() {
+        let err = settle(402, &[], "{}").unwrap_err();
+
+        assert_eq!(err.error_type(), "payment_outcome_unknown");
+    }
+
+    #[test]
+    fn client_error_may_have_settled() {
+        let err = settle(404, &[], "not found").unwrap_err();
+
+        assert_eq!(err.error_type(), "payment_outcome_unknown");
+    }
+
+    #[test]
+    fn challenge_alongside_a_settlement_may_have_settled() {
+        let headers = [
+            (
+                challenge::PAYMENT_REQUIRED_HEADER,
+                encoded(&testnet_challenge()),
+            ),
+            (
+                challenge::PAYMENT_RESPONSE_HEADER,
+                encoded(&json!({"success": false, "errorReason": "transaction_failed"})),
+            ),
+        ];
+
+        let err = settle(402, &headers, "{}").unwrap_err();
+
+        assert_eq!(err.error_type(), "payment_outcome_unknown");
     }
 
     #[tokio::test]
