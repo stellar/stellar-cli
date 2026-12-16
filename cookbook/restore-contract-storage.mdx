@@ -14,14 +14,20 @@ stellar contract restore \
     --durability persistent
 ```
 
-If your storage entry uses a more advanced storage key, such as `Balance(Address)` in a token contract, you'll need to provide the key in a base64-encoded XDR form:
+If your storage entry uses a more advanced storage key, such as `Balance(Address)` in a token contract, you'll need to provide the key in a base64-encoded XDR form. First, encode the key, replacing `G...` with the address it uses:
+
+```bash cookbooktest.ignore=""
+stellar xdr encode --type ScVal '{"vec":[{"symbol":"Balance"},{"address":"G..."}]}'
+```
+
+Then, pass the output to `--key-xdr`:
 
 ```bash
 stellar contract restore \
     --source S... \
     --network testnet \
     --id C... \
-    --key-xdr "$(stellar xdr encode --type ScVal '{"vec":[{"symbol":"Balance"},{"address":"G..."}]}')" \
+    --key-xdr AAAA... \
     --durability persistent
 ```
 

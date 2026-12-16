@@ -15,16 +15,22 @@ stellar contract extend \
     --durability persistent
 ```
 
-This example uses 535,679 ledgers as the new archival TTL. This corresponds to roughly 30 days (averaging 5 second ledger close times).
+This example uses 535,679 ledgers as the new archival TTL. This corresponds to roughly 30 days (averaging 5 second ledger close times). The largest value you can use is one ledger less than the network's maximum entry TTL, which is the `max_entry_ttl` value in the output of `stellar network settings`.
 
-If your storage entry uses a more advanced storage key, such as `Balance(Address)` in a token contract, you'll need to provide the key in a base64-encoded XDR form:
+If your storage entry uses a more advanced storage key, such as `Balance(Address)` in a token contract, you'll need to provide the key in a base64-encoded XDR form. First, encode the key, replacing `G...` with the address it uses:
+
+```bash cookbooktest.ignore=""
+stellar xdr encode --type ScVal '{"vec":[{"symbol":"Balance"},{"address":"G..."}]}'
+```
+
+Then, pass the output to `--key-xdr`:
 
 ```bash
 stellar contract extend \
     --source S... \
     --network testnet \
     --id C... \
-    --key-xdr "$(stellar xdr encode --type ScVal '{"vec":[{"symbol":"Balance"},{"address":"G..."}]}')" \
+    --key-xdr AAAA... \
     --ledgers-to-extend 535679 \
     --durability persistent
 ```

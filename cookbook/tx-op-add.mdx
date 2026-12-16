@@ -18,9 +18,6 @@ ISSUER_PK=$(stellar keys address issuer)
 
 ASSET="USDC:$ISSUER_PK"
 
-# Each `tx op add` command needs a source account, so make the issuer the default
-export STELLAR_ACCOUNT=issuer
-
 # Issue the asset by setting its options, establishing a trustline, and
 # transferring the smallest amount possible to the distributor. Then
 # deauthorize the distributor so that people can only send Claimable Balances,
@@ -29,11 +26,11 @@ export STELLAR_ACCOUNT=issuer
 # first the issuer sets the options for being able to clawback and revoke the asset
 stellar tx new set-options --inclusion-fee 1000 --source issuer --set-clawback-enabled --set-revocable --build-only |
 # next the distributor establishes a trustline with the asset. Note that here the distributor is the source account for the operation, not the issuer
-stellar tx op add change-trust --op-source distributor --line $ASSET |
+stellar tx op add change-trust --source issuer --op-source distributor --line $ASSET |
 # then the issuer sends the smallest amount possible to the distributor
-stellar tx op add payment --destination distributor --asset $ASSET --amount 1 |
+stellar tx op add payment --source issuer --destination distributor --asset $ASSET --amount 1 |
 # finally the issuer deauthorizes the distributor from being able to send the asset
-stellar tx op add set-trustline-flags --asset $ASSET --trustor distributor --clear-authorize |
+stellar tx op add set-trustline-flags --source issuer --asset $ASSET --trustor distributor --clear-authorize |
 # Then both accounts need to sign the transaction
 stellar tx sign --sign-with-key issuer |
 stellar tx sign --sign-with-key distributor |
@@ -44,9 +41,9 @@ stellar tx send
 # First authorize the distributor to receive the asset
 stellar tx new set-trustline-flags --inclusion-fee 1000 --build-only --source issuer --asset $ASSET --trustor distributor --set-authorize |
 # Then mint the asset to the distributor
-stellar tx op add payment --destination distributor --asset $ASSET --amount 1_000_000_000_000 |
+stellar tx op add payment --source issuer --destination distributor --asset $ASSET --amount 1_000_000_000_000 |
 # Finally remove the authorization
-stellar tx op add set-trustline-flags --asset $ASSET --trustor distributor --clear-authorize |
+stellar tx op add set-trustline-flags --source issuer --asset $ASSET --trustor distributor --clear-authorize |
 stellar tx sign --sign-with-key issuer |
 stellar tx send
 ```

@@ -16,7 +16,7 @@ stellar keys generate carol
 Output:
 
 ```
-✅ Key saved with alias carol in "/home/<user>/.config/stellar/identity/carol.toml"
+✅ Key saved with alias carol in ".config/stellar/identity/carol.toml"
 ```
 
 The CLI stores this identity in a TOML file.
@@ -26,7 +26,7 @@ The CLI stores this identity in a TOML file.
 Navigate to the configuration directory and list the contents:
 
 ```bash cookbooktest.ignore=""
-cd ~/.config/stellar/identity && ls
+cd "$(stellar config dir)/identity" && ls
 ```
 
 Output:
