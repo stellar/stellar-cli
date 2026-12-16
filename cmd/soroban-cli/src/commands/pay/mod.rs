@@ -390,7 +390,8 @@ fn paid_settlement(
         status: paid.status,
         reason: failure
             .or_else(|| verification_failure(paid))
-            .unwrap_or_else(|| paid.body_string()),
+            .or_else(|| Some(paid.body_string()).filter(|body| !body.trim().is_empty()))
+            .unwrap_or_else(|| "the server returned no details".to_string()),
         check,
     })
 }
@@ -649,6 +650,19 @@ mod tests {
             "the server didn't confirm the payment (status 200): settlement_pending; \
              the payment may have settled, so check \
              https://stellar.expert/explorer/testnet/tx/abc before retrying"
+        );
+    }
+
+    #[test]
+    fn empty_server_error_says_there_are_no_details() {
+        let err = settle(502, &[], " \n").unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "the server didn't confirm the payment (status 502): \
+                 the server returned no details{CHECK_PAYER}"
+            )
         );
     }
 
