@@ -382,16 +382,22 @@ fn paid_settlement(
         return Ok(settlement);
     }
 
+    let reason = failure
+        .or_else(|| {
+            settlement
+                .as_ref()
+                .and_then(|s| s.error_message.clone().or_else(|| s.error_reason.clone()))
+        })
+        .or_else(|| verification_failure(paid))
+        .or_else(|| Some(paid.body_string()).filter(|body| !body.trim().is_empty()))
+        .unwrap_or_else(|| "the server returned no details".to_string());
     let check = settlement.and_then(|s| s.transaction).map_or_else(
         || account_ref(network, payer),
         |hash| transaction_ref(network, &hash),
     );
     Err(Error::PaymentUnconfirmed {
         status: paid.status,
-        reason: failure
-            .or_else(|| verification_failure(paid))
-            .or_else(|| Some(paid.body_string()).filter(|body| !body.trim().is_empty()))
-            .unwrap_or_else(|| "the server returned no details".to_string()),
+        reason,
         check,
     })
 }
@@ -650,6 +656,24 @@ mod tests {
             "the server didn't confirm the payment (status 200): settlement_pending; \
              the payment may have settled, so check \
              https://stellar.expert/explorer/testnet/tx/abc before retrying"
+        );
+    }
+
+    #[test]
+    fn server_error_reports_the_settlement_reason_without_a_success_flag() {
+        let headers = [(
+            challenge::PAYMENT_RESPONSE_HEADER,
+            encoded(&json!({"errorReason": "transaction_failed"})),
+        )];
+
+        let err = settle(500, &headers, "{}").unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "the server didn't confirm the payment (status 500): \
+                 transaction_failed{CHECK_PAYER}"
+            )
         );
     }
 
