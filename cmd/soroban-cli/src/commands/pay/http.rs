@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use reqwest::header::{HeaderMap, CONTENT_TYPE};
 
-use super::challenge::PAYMENT_SIGNATURE_HEADER;
+use super::{challenge::PAYMENT_SIGNATURE_HEADER, PAYMENT_REQUIRED_STATUS};
 
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
@@ -17,6 +17,9 @@ pub enum Error {
 
     #[error("failed to build the HTTP client: {0}")]
     Client(reqwest::Error),
+
+    #[error("the payment challenge from `{url}` is larger than {limit} bytes")]
+    ChallengeTooLarge { url: String, limit: usize },
 }
 
 /// Most redirects to follow, matching reqwest's default policy.
@@ -29,6 +32,10 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the whole request may take, body included, so a server that keeps
 /// trickling data can't hang the command.
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(300);
+/// Largest `402 Payment Required` body to read. A challenge is a small JSON
+/// document, and it arrives before anything is paid, so a server can't make
+/// the command buffer an unbounded body just by being requested.
+const MAX_CHALLENGE_BODY_BYTES: usize = 10 * 1024 * 1024;
 
 impl Error {
     /// Machine-readable discriminator for the JSON error envelope's `type` field.
@@ -37,6 +44,7 @@ impl Error {
         match self {
             Error::Request { .. } => "request_failed",
             Error::Client(_) => "http_client",
+            Error::ChallengeTooLarge { .. } => "challenge_too_large",
         }
     }
 }
@@ -98,20 +106,50 @@ pub async fn get(url: &str, payment_signature: Option<&str>) -> Result<Response,
     let final_url = response.url().to_string();
     let status = response.status().as_u16();
     let headers = response.headers().clone();
-    let body = response
-        .bytes()
-        .await
-        .map_err(|source| Error::Request {
-            url: url.to_string(),
-            source,
-        })?
-        .to_vec();
+    let body = if status == PAYMENT_REQUIRED_STATUS {
+        read_challenge_body(response, url).await?
+    } else {
+        response
+            .bytes()
+            .await
+            .map_err(|source| Error::Request {
+                url: url.to_string(),
+                source,
+            })?
+            .to_vec()
+    };
     Ok(Response {
         url: final_url,
         status,
         headers,
         body,
     })
+}
+
+/// Read a `402` body, failing as soon as it's known to exceed
+/// [`MAX_CHALLENGE_BODY_BYTES`] instead of buffering all of it.
+async fn read_challenge_body(mut response: reqwest::Response, url: &str) -> Result<Vec<u8>, Error> {
+    let too_large = || Error::ChallengeTooLarge {
+        url: url.to_string(),
+        limit: MAX_CHALLENGE_BODY_BYTES,
+    };
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_CHALLENGE_BODY_BYTES as u64)
+    {
+        return Err(too_large());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|source| Error::Request {
+        url: url.to_string(),
+        source,
+    })? {
+        if body.len() + chunk.len() > MAX_CHALLENGE_BODY_BYTES {
+            return Err(too_large());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// A redirect policy that refuses to leave the original origin, so the payment
@@ -204,5 +242,76 @@ mod tests {
         let response = get(&format!("{}/pay", origin.url()), None).await.unwrap();
 
         assert_eq!(response.url, format!("{}/pay", other.url()));
+    }
+
+    fn oversized_body() -> Vec<u8> {
+        vec![b'x'; MAX_CHALLENGE_BODY_BYTES + 1]
+    }
+
+    #[tokio::test]
+    async fn oversized_challenge_is_rejected() {
+        let mut server = mockito::Server::new_async().await;
+        server
+            .mock("GET", "/pay")
+            .with_status(402)
+            .with_body(oversized_body())
+            .create_async()
+            .await;
+
+        let result = get(&format!("{}/pay", server.url()), None).await;
+
+        assert!(matches!(result, Err(Error::ChallengeTooLarge { .. })));
+    }
+
+    #[tokio::test]
+    async fn oversized_chunked_challenge_is_rejected() {
+        let mut server = mockito::Server::new_async().await;
+        server
+            .mock("GET", "/pay")
+            .with_status(402)
+            .with_chunked_body(|w| {
+                for _ in 0..=MAX_CHALLENGE_BODY_BYTES / 1024 {
+                    w.write_all(&[b'x'; 1024])?;
+                }
+                Ok(())
+            })
+            .create_async()
+            .await;
+
+        let result = get(&format!("{}/pay", server.url()), None).await;
+
+        assert!(matches!(result, Err(Error::ChallengeTooLarge { .. })));
+    }
+
+    #[tokio::test]
+    async fn challenge_within_the_limit_is_read() {
+        let mut server = mockito::Server::new_async().await;
+        server
+            .mock("GET", "/pay")
+            .with_status(402)
+            .with_body(r#"{"x402Version":2,"accepts":[]}"#)
+            .create_async()
+            .await;
+
+        let response = get(&format!("{}/pay", server.url()), None).await.unwrap();
+
+        assert_eq!(response.body, br#"{"x402Version":2,"accepts":[]}"#);
+    }
+
+    #[tokio::test]
+    async fn resource_larger_than_the_challenge_limit_is_read() {
+        let mut server = mockito::Server::new_async().await;
+        server
+            .mock("GET", "/movie")
+            .with_status(200)
+            .with_body(oversized_body())
+            .create_async()
+            .await;
+
+        let response = get(&format!("{}/movie", server.url()), Some("proof"))
+            .await
+            .unwrap();
+
+        assert_eq!(response.body.len(), MAX_CHALLENGE_BODY_BYTES + 1);
     }
 }

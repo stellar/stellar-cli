@@ -1,5 +1,5 @@
 use crate::xdr::{
-    HostFunction, ScAddress, SorobanAuthorizationEntry, SorobanAuthorizedFunction,
+    HostFunction, ScAddress, ScVal, SorobanAuthorizationEntry, SorobanAuthorizedFunction,
     SorobanAuthorizedInvocation, SorobanCredentials,
 };
 
@@ -129,13 +129,36 @@ pub fn payment_authorization_violation(
     None
 }
 
+/// Why a payment's call isn't a SEP-41 `transfer(from: Address, to: Address,
+/// amount: i128)` from `payer`. Returns `None` when the call is a well-formed
+/// transfer from the payer.
+#[must_use]
+pub fn payment_transfer_violation(
+    host_fn: &HostFunction,
+    payer: &ScAddress,
+) -> Option<&'static str> {
+    let HostFunction::InvokeContract(call) = host_fn else {
+        return Some("it must be a token transfer");
+    };
+    if call.function_name.0.as_slice() != b"transfer" {
+        return Some("it must be a token transfer");
+    }
+    let [ScVal::Address(from), ScVal::Address(_), ScVal::I128(_)] = call.args.as_slice() else {
+        return Some("the token's `transfer` must take (Address, Address, i128)");
+    };
+    if from != payer {
+        return Some("it must transfer from the paying address");
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::xdr::{
         AccountId, BytesM, ContractExecutable, ContractIdPreimage, ContractIdPreimageFromAddress,
-        CreateContractArgsV2, Hash, InvokeContractArgs, PublicKey, ScAddress, ScSymbol, ScVal,
-        Uint256, VecM,
+        CreateContractArgsV2, Hash, Int128Parts, InvokeContractArgs, PublicKey, ScAddress,
+        ScString, ScSymbol, ScVal, Uint256, VecM,
     };
     use stellar_strkey::ed25519;
 
@@ -419,5 +442,84 @@ mod tests {
             root_invocation: invocation_contract(contract, "transfer", &[ScVal::U32(1)]),
         };
         assert!(payment_authorization_violation(&host_fn, &[entry], &payer()).is_some());
+    }
+
+    fn transfer(from: ScVal, to: ScVal, amount: ScVal) -> HostFunction {
+        host_fn_invoke([1u8; 32], "transfer", &[from, to, amount])
+    }
+
+    #[test]
+    fn transfer_from_the_payer_is_accepted() {
+        let host_fn = transfer(
+            ScVal::Address(payer()),
+            ScVal::Address(ed25519_address([9; 32])),
+            ScVal::I128(Int128Parts { hi: 0, lo: 1 }),
+        );
+        assert_eq!(payment_transfer_violation(&host_fn, &payer()), None);
+    }
+
+    #[test]
+    fn transfer_with_a_non_address_from_is_rejected() {
+        let host_fn = transfer(
+            ScVal::String(ScString(
+                "SBF5HLRREHMS36XZNTUSKZ6FTXDZGNXOHF4EXKUL5UCWZLPBX3NGJ4BH"
+                    .try_into()
+                    .unwrap(),
+            )),
+            ScVal::Address(payer()),
+            ScVal::I128(Int128Parts { hi: 0, lo: 1 }),
+        );
+        assert!(payment_transfer_violation(&host_fn, &payer()).is_some());
+    }
+
+    #[test]
+    fn transfer_from_another_address_is_rejected() {
+        let host_fn = transfer(
+            ScVal::Address(ed25519_address([9; 32])),
+            ScVal::Address(payer()),
+            ScVal::I128(Int128Parts { hi: 0, lo: 1 }),
+        );
+        assert!(payment_transfer_violation(&host_fn, &payer()).is_some());
+    }
+
+    #[test]
+    fn transfer_with_mistyped_to_or_amount_is_rejected() {
+        let bad_to = transfer(
+            ScVal::Address(payer()),
+            ScVal::String(ScString("GAREAZZQ".try_into().unwrap())),
+            ScVal::I128(Int128Parts { hi: 0, lo: 1 }),
+        );
+        assert!(payment_transfer_violation(&bad_to, &payer()).is_some());
+        let bad_amount = transfer(
+            ScVal::Address(payer()),
+            ScVal::Address(ed25519_address([9; 32])),
+            ScVal::U64(1),
+        );
+        assert!(payment_transfer_violation(&bad_amount, &payer()).is_some());
+    }
+
+    #[test]
+    fn non_transfer_call_is_rejected() {
+        let host_fn = host_fn_invoke(
+            [1u8; 32],
+            "approve",
+            &[
+                ScVal::Address(payer()),
+                ScVal::Address(ed25519_address([9; 32])),
+                ScVal::I128(Int128Parts { hi: 0, lo: 1 }),
+            ],
+        );
+        assert!(payment_transfer_violation(&host_fn, &payer()).is_some());
+        let too_many = host_fn_invoke(
+            [1u8; 32],
+            "transfer",
+            &[
+                ScVal::Address(payer()),
+                ScVal::Address(ed25519_address([9; 32])),
+                ScVal::I128(Int128Parts { hi: 0, lo: 1 }),
+                ScVal::Void,
+            ],
+        );
+        assert!(payment_transfer_violation(&too_many, &payer()).is_some());
     }
 }

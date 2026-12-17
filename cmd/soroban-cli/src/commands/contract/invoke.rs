@@ -493,6 +493,7 @@ impl Cmd {
     pub async fn build_payment_authorization(
         &self,
         config: &config::Args,
+        payer: &xdr::ScAddress,
         auth_expiration_ledger: u32,
         quiet: bool,
         no_cache: bool,
@@ -542,6 +543,13 @@ impl Cmd {
                 &print,
             )?;
 
+        if let Some(reason) = crate::signer::validation::payment_transfer_violation(
+            &xdr::HostFunction::InvokeContract(host_function_params.clone()),
+            payer,
+        ) {
+            return Err(Error::UnsafePaymentAuthorization(reason));
+        }
+
         // Null source account: the paying address is then a non-invoker whose
         // `require_auth` surfaces as a signable `Address` authorization entry,
         // rather than being covered by the (absent) transaction signature.
@@ -572,11 +580,10 @@ impl Cmd {
                 "it must be a single contract call",
             ));
         };
-        let payer = xdr::ScAddress::Account(config.source_account()?.account_id());
         if let Some(reason) = crate::signer::validation::payment_authorization_violation(
             &op.host_function,
             &op.auth,
-            &payer,
+            payer,
         ) {
             return Err(Error::UnsafePaymentAuthorization(reason));
         }
