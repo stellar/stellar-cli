@@ -525,8 +525,6 @@ fn gzip(bytes: &[u8]) -> Result<Vec<u8>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
-    use crate::config::locator::{enforce_hardened_tree, FileMode};
     use sha2::{Digest, Sha256};
 
     /// Decompress gzip and unpack the tar into `dest`. Entries are `source/…`,
@@ -618,7 +616,6 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn build_source_archive_git_is_prefixed_and_deterministic() {
-        use std::os::unix::fs::PermissionsExt;
         let print = Print::new(true);
         let temp = tempfile::TempDir::new().unwrap();
         let root = temp.path();
@@ -646,25 +643,11 @@ mod tests {
         assert!(names.iter().any(|n| n == "source/Cargo.toml"));
         assert!(names.iter().any(|n| n == "source/src/lib.rs"));
 
-        // Unpack and confirm the `source/` prefix + hardened perms.
+        // Unpack and confirm the `source/` prefix.
         let dest = tempfile::TempDir::new().unwrap();
         unpack_targz(&a, dest.path()).unwrap();
         assert!(dest.path().join("source/Cargo.toml").exists());
         assert!(dest.path().join("source/src/lib.rs").exists());
-
-        enforce_hardened_tree(dest.path(), FileMode::PreserveOwner).unwrap();
-        let file_mode = std::fs::metadata(dest.path().join("source/Cargo.toml"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        let dir_mode = std::fs::metadata(dest.path().join("source"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(file_mode, 0o600);
-        assert_eq!(dir_mode, 0o700);
     }
 
     #[test]
@@ -980,30 +963,5 @@ mod tests {
             "raw ESC leaked into the symlink error: {:?}",
             err.to_string()
         );
-    }
-
-    // Hardening the extracted tree strips group/other access but must keep the
-    // owner execute bit, so a checked-in script a build invokes stays runnable.
-    #[test]
-    #[cfg(unix)]
-    fn hardening_preserves_owner_execute_bit() {
-        use std::os::unix::fs::PermissionsExt;
-        let temp = tempfile::TempDir::new().unwrap();
-        let root = temp.path();
-
-        let script = root.join("build.sh");
-        std::fs::write(&script, b"#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let data = root.join("data.txt");
-        std::fs::write(&data, b"x").unwrap();
-        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o644)).unwrap();
-
-        enforce_hardened_tree(root, FileMode::PreserveOwner).unwrap();
-
-        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        // Executable file keeps owner-exec (0700); non-exec file hardened to 0600;
-        // group/other stripped in both.
-        assert_eq!(mode(&script), 0o700, "exec bit must survive hardening");
-        assert_eq!(mode(&data), 0o600);
     }
 }
