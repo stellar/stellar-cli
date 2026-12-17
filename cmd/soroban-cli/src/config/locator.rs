@@ -823,17 +823,25 @@ pub fn ensure_directory(dir: PathBuf) -> Result<PathBuf, Error> {
 
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let existing_mode = std::fs::metadata(parent)
+            .ok()
+            .map(|meta| meta.permissions().mode() & 0o777);
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(parent)
             .map_err(|_| dir_creation_failed(parent))?;
-        // Only the directory and the file about to be written: the directory's
-        // other contents may not belong to the CLI.
-        let (dirs, _) = enforce_hardened_entry(parent);
+        // A pre-existing directory may not belong to the CLI (e.g. a shared
+        // config dir), so only flag loose permissions instead of changing them.
+        if let Some(mode) = existing_mode.filter(|mode| mode & 0o077 != 0) {
+            Print::new(false).warnln(format!(
+                "{} is accessible by other users (mode {mode:o}).",
+                parent.display()
+            ));
+        }
         let (_, files) = enforce_hardened_entry(&dir);
-        print_permission_updates(&dirs, &files);
+        print_permission_updates(&[], &files);
     }
 
     #[cfg(not(unix))]
@@ -915,6 +923,11 @@ impl KeyType {
         value: &T,
         pwd: &Path,
     ) -> Result<PathBuf, Error> {
+        // Harden the CLI-owned entries first so `ensure_directory` doesn't
+        // warn about a loose `identity/` or `network/` it's about to write to.
+        #[cfg(unix)]
+        fix_config_permissions(pwd.to_path_buf());
+
         let filepath = ensure_directory(self.path(pwd, key))?;
         let data = toml::to_string(value).map_err(|_| Error::ConfigSerialization)?;
         write_hardened_file(&filepath, data.as_bytes()).map_err(|error| {
@@ -923,9 +936,6 @@ impl KeyType {
                 error,
             }
         })?;
-
-        #[cfg(unix)]
-        fix_config_permissions(pwd.to_path_buf());
 
         Ok(filepath)
     }
@@ -1390,6 +1400,7 @@ mod tests {
         std::fs::write(&script, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o755)).unwrap();
         (dir, script)
     }
 
@@ -1427,6 +1438,7 @@ mod tests {
         args.write_default_inclusion_fee(100).unwrap();
         args.write_default_container_engine("docker").unwrap();
 
+        assert_eq!(mode(root.path()), 0o755);
         assert_eq!(mode(&dir), 0o755);
         assert_eq!(mode(&script), 0o755);
         assert_eq!(mode(&unrelated_file), 0o644);
@@ -1440,6 +1452,7 @@ mod tests {
 
         ensure_directory(root.path().join("upgrade_check.json")).unwrap();
 
+        assert_eq!(mode(root.path()), 0o755);
         assert_eq!(mode(&dir), 0o755);
         assert_eq!(mode(&script), 0o755);
     }
