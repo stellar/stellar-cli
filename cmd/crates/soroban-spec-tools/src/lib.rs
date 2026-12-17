@@ -12,7 +12,7 @@ use stellar_xdr::{
     ScSpecTypeResult, ScSpecTypeTuple, ScSpecTypeUdt, ScSpecTypeVec, ScSpecUdtEnumV0,
     ScSpecUdtErrorEnumCaseV0, ScSpecUdtErrorEnumV0, ScSpecUdtStructV0, ScSpecUdtUnionCaseTupleV0,
     ScSpecUdtUnionCaseV0, ScSpecUdtUnionCaseVoidV0, ScSpecUdtUnionV0, ScString, ScSymbol, ScVal,
-    ScVec, StringM, UInt128Parts, UInt256Parts, Uint256, VecM,
+    ScValType, ScVec, StringM, UInt128Parts, UInt256Parts, Uint256, VecM,
 };
 
 pub mod contract;
@@ -370,7 +370,7 @@ impl Spec {
             (ScType::Udt(ScSpecTypeUdt { name }), _) => self.parse_udt(name, v)?,
 
             // TODO: Implement the rest of these
-            (_, raw) => serde_json::from_value(raw.clone()).map_err(Error::Serde)?,
+            (_, raw) => raw_value_for_type(raw, t)?,
         };
         Ok(val)
     }
@@ -625,7 +625,8 @@ impl Spec {
                 _,
             )
             | (ScVal::Address(_), ScType::Address | ScType::MuxedAddress)
-            | (ScVal::Bytes(_), ScType::Bytes | ScType::BytesN(_)) => to_json(val)?,
+            | (ScVal::Bytes(_), ScType::Bytes | ScType::BytesN(_))
+            | (ScVal::Error(_), ScType::Error) => to_json(val)?,
 
             (val, ScType::Result(inner)) => self.xdr_to_json(val, &inner.ok_type)?,
 
@@ -639,8 +640,7 @@ impl Spec {
                 self.sc_object_to_json(val, type_)?
             }
 
-            (ScVal::Error(_), ScType::Error) => todo!(),
-            (v, typed) => todo!("{v:#?} doesn't have a matching {typed:#?}"),
+            (v, typed) => return Err(Error::InvalidPair(v.clone(), typed.clone())),
         })
     }
 
@@ -769,7 +769,12 @@ impl Spec {
             (ScVal::U32(v), ScSpecEntry::UdtEnumV0(_enum_)) => {
                 Value::Number(serde_json::Number::from(*v))
             }
-            (s, v) => todo!("Not implemented for {s:#?} {v:#?}"),
+            (s, _) => {
+                return Err(Error::InvalidUdtValue {
+                    name: sanitize(name),
+                    value: sanitize(&format!("{s:?}")),
+                })
+            }
         })
     }
 
@@ -824,9 +829,7 @@ impl Spec {
                 Value::String(to_lower_hex(v.as_slice()))
             }
 
-            (ScVal::Bytes(_), ScType::Udt(_)) => todo!(),
-
-            (ScVal::ContractInstance(_), _) => todo!(),
+            (ScVal::ContractInstance(_), _) => to_json(val)?,
 
             (ScVal::Address(v), ScType::Address | ScType::MuxedAddress) => sc_address_to_json(v),
 
@@ -993,9 +996,80 @@ pub fn from_json_primitives(v: &Value, t: &ScType) -> Result<ScVal, Error> {
                 .map_err(|_| Error::InvalidValue(Some(t.clone())))?,
         )),
         // Todo make proper error Which shouldn't exist
-        (_, raw) => serde_json::from_value(raw.clone())?,
+        (_, raw) => raw_value_for_type(raw, t)?,
     };
     Ok(val)
+}
+
+/// Parses a raw ScVal in its JSON form, such as `{"u64":"5"}`, and checks that
+/// it is the kind of value the spec expects. Without the check a value of any
+/// type could be sent where, for example, a `u32` is declared, and the result
+/// could then not be printed.
+fn raw_value_for_type(raw: &Value, t: &ScType) -> Result<ScVal, Error> {
+    let val: ScVal = serde_json::from_value(raw.clone())?;
+    if raw_value_fits(&val, t) {
+        Ok(val)
+    } else {
+        Err(Error::InvalidValue(Some(t.clone())))
+    }
+}
+
+fn raw_value_fits(val: &ScVal, t: &ScType) -> bool {
+    let expected = match t {
+        // These accept any value, or are checked against the spec elsewhere.
+        ScType::Val | ScType::Udt(_) | ScType::Result(_) => return true,
+        ScType::Option(o) => {
+            return matches!(val, ScVal::Void) || raw_value_fits(val, &o.value_type)
+        }
+        ScType::Vec(v) => {
+            return match val {
+                ScVal::Vec(items) => items
+                    .iter()
+                    .flat_map(|items| items.iter())
+                    .all(|item| raw_value_fits(item, &v.element_type)),
+                _ => false,
+            }
+        }
+        ScType::Tuple(tuple) => {
+            return match val {
+                ScVal::Vec(items) => {
+                    let items = items.as_ref().map_or(&[][..], |items| items.as_slice());
+                    items.len() == tuple.value_types.len()
+                        && items
+                            .iter()
+                            .zip(tuple.value_types.iter())
+                            .all(|(item, t)| raw_value_fits(item, t))
+                }
+                _ => false,
+            }
+        }
+        ScType::Map(m) => {
+            return match val {
+                ScVal::Map(entries) => entries.iter().flat_map(|e| e.iter()).all(|e| {
+                    raw_value_fits(&e.key, &m.key_type) && raw_value_fits(&e.val, &m.value_type)
+                }),
+                _ => false,
+            }
+        }
+        ScType::Bool => ScValType::Bool,
+        ScType::Void => ScValType::Void,
+        ScType::Error => ScValType::Error,
+        ScType::U32 => ScValType::U32,
+        ScType::I32 => ScValType::I32,
+        ScType::U64 => ScValType::U64,
+        ScType::I64 => ScValType::I64,
+        ScType::Timepoint => ScValType::Timepoint,
+        ScType::Duration => ScValType::Duration,
+        ScType::U128 => ScValType::U128,
+        ScType::I128 => ScValType::I128,
+        ScType::U256 => ScValType::U256,
+        ScType::I256 => ScValType::I256,
+        ScType::Bytes | ScType::BytesN(_) => ScValType::Bytes,
+        ScType::String => ScValType::String,
+        ScType::Symbol => ScValType::Symbol,
+        ScType::Address | ScType::MuxedAddress => ScValType::Address,
+    };
+    val.discriminant() == expected
 }
 
 /// # Errors
@@ -1822,6 +1896,84 @@ mod tests {
             from_string_primitive(as_str, &ScType::BytesN(ScSpecTypeBytesN { n: 4 })).unwrap();
         let expected = ScVal::Bytes(ScBytes(vec![0xbe, 0xef, 0xfa, 0xce].try_into().unwrap()));
         assert_eq!(parsed, expected);
+    }
+
+    #[test]
+    fn raw_value_of_wrong_type_is_rejected() {
+        let spec = Spec::default();
+        let vec_u32 = ScType::Vec(Box::new(stellar_xdr::ScSpecTypeVec {
+            element_type: Box::new(ScType::U32),
+        }));
+        // A typed object naming a different type used to be accepted and sent,
+        // after which printing the result panicked.
+        assert!(spec
+            .from_string(r#"[{"u64":"5"},{"symbol":"x"},{"u32":3}]"#, &vec_u32)
+            .is_err());
+        assert!(spec.from_string(r#"{"u64":"5"}"#, &ScType::U32).is_err());
+        assert!(spec
+            .from_string(r#"{"vec":[{"u64":"5"}]}"#, &vec_u32)
+            .is_err());
+        assert!(spec
+            .from_string(
+                r#"[{"duration":"5"}]"#,
+                &ScType::Vec(Box::new(stellar_xdr::ScSpecTypeVec {
+                    element_type: Box::new(ScType::Timepoint),
+                }))
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn raw_value_of_matching_type_is_accepted() {
+        let spec = Spec::default();
+        let vec_u32 = ScType::Vec(Box::new(stellar_xdr::ScSpecTypeVec {
+            element_type: Box::new(ScType::U32),
+        }));
+        assert_eq!(
+            spec.from_string(r#"[{"u32":3}]"#, &vec_u32).unwrap(),
+            ScVal::Vec(Some(vec![ScVal::U32(3)].try_into().unwrap()))
+        );
+        assert_eq!(
+            spec.from_string(r#"{"u32":3}"#, &ScType::Val).unwrap(),
+            ScVal::U32(3)
+        );
+        assert_eq!(
+            spec.from_string(r#"{"u64":"5"}"#, &ScType::Val).unwrap(),
+            ScVal::U64(5)
+        );
+        let vec_tp = ScType::Vec(Box::new(stellar_xdr::ScSpecTypeVec {
+            element_type: Box::new(ScType::Timepoint),
+        }));
+        assert_eq!(
+            spec.from_string(r#"[{"timepoint":"1743010492"}]"#, &vec_tp)
+                .unwrap(),
+            ScVal::Vec(Some(
+                vec![ScVal::Timepoint(TimePoint::from(1_743_010_492u64))]
+                    .try_into()
+                    .unwrap()
+            ))
+        );
+    }
+
+    #[test]
+    fn mismatched_result_is_an_error_not_a_panic() {
+        let spec = Spec::default();
+        let vec_u32 = ScType::Vec(Box::new(stellar_xdr::ScSpecTypeVec {
+            element_type: Box::new(ScType::U32),
+        }));
+        let stored = ScVal::Vec(Some(vec![ScVal::U64(5), ScVal::U32(3)].try_into().unwrap()));
+        assert!(matches!(
+            spec.xdr_to_json(&stored, &vec_u32),
+            Err(Error::InvalidPair(ScVal::U64(5), ScType::U32))
+        ));
+        assert!(spec
+            .sc_object_to_json(
+                &ScVal::Bytes(ScBytes::default()),
+                &ScType::Udt(ScSpecTypeUdt {
+                    name: "Missing".try_into().unwrap(),
+                })
+            )
+            .is_err());
     }
 
     #[test]
