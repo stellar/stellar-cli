@@ -1,5 +1,9 @@
 use itertools::Itertools;
-use std::{path::PathBuf, process::Command};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus},
+};
 use which::which;
 
 use crate::utils;
@@ -18,17 +22,28 @@ pub enum Error {
 
 pub fn run() -> Result<(), Error> {
     if let Some((plugin_bin, args)) = find_plugin() {
-        std::process::exit(
-            Command::new(plugin_bin)
-                .args(args)
-                .spawn()?
-                .wait()?
-                .code()
-                .unwrap(),
-        );
+        exec(&plugin_bin, args)?;
     }
 
     Ok(())
+}
+
+/// Runs the plugin and exits with its status. Returns only if it fails to start.
+pub fn exec<I, S>(bin: &Path, args: I) -> Result<(), std::io::Error>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let status = Command::new(bin).args(args).spawn()?.wait()?;
+    std::process::exit(exit_code(status));
+}
+
+fn exit_code(status: ExitStatus) -> i32 {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return 128 + signal;
+    }
+    status.code().unwrap_or(1)
 }
 
 const MAX_HEX_LENGTH: usize = 10;

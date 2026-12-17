@@ -1,4 +1,8 @@
-use std::{ffi::OsString, fmt::Debug, path::PathBuf};
+use std::{
+    ffi::{OsStr, OsString},
+    fmt::Debug,
+    path::PathBuf,
+};
 
 use clap::Parser;
 use soroban_spec_tools::contract as spec_tools;
@@ -45,8 +49,71 @@ pub enum Error {
     WasmOrContract(#[from] contract_spec::Error),
     #[error(transparent)]
     Xdr(#[from] crate::xdr::Error),
+    #[error("`stellar-contract-bindings-typescript` not found in PATH; install it with `npm install -g @stellar/stellar-sdk` or unset STELLAR_TS_BINDINGS_PLUGIN")]
+    PluginNotFound,
+    #[error("running `{}`: {source}", .bin.display())]
+    PluginExec {
+        bin: PathBuf,
+        source: std::io::Error,
+    },
 }
 
+const PLUGIN_BIN: &str = "stellar-contract-bindings-typescript";
+const SUBCOMMAND: [&str; 3] = ["contract", "bindings", "typescript"];
+
+/// Hands `stellar contract bindings typescript ...` to the JS SDK plugin
+/// (`stellar-contract-bindings-typescript`) with its arguments unchanged.
+/// Called before clap parses, so the arguments follow the plugin's interface.
+/// Returns `Ok` if not opted in or the command is not this one; otherwise it
+/// exits with the plugin's status.
+pub fn run_plugin(root: clap::Command) -> Result<(), Error> {
+    // TODO(native-ts-removal): delete this opt-in check so the plugin always runs.
+    if !std::env::var("STELLAR_TS_BINDINGS_PLUGIN").is_ok_and(|v| is_enabled(&v)) {
+        return Ok(());
+    }
+    let args: Vec<OsString> = std::env::args_os().collect();
+    let Some(plugin_args) = plugin_args(root, &args) else {
+        return Ok(());
+    };
+    let bin = which::which(PLUGIN_BIN).map_err(|_| Error::PluginNotFound)?;
+    crate::commands::plugin::default::exec(&bin, plugin_args)
+        .map_err(|source| Error::PluginExec { bin, source })
+}
+
+/// Same truthiness as clap's env parsing for bool flags (e.g. STELLAR_NO_CACHE).
+fn is_enabled(value: &str) -> bool {
+    !matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "" | "0" | "false" | "no" | "n" | "off"
+    )
+}
+
+/// Returns the arguments after `typescript` if `args` invoke
+/// `contract bindings typescript`, allowing global flags anywhere before it.
+fn plugin_args(root: clap::Command, args: &[OsString]) -> Option<Vec<OsString>> {
+    // `--help` stops clap before it reaches the subcommand; the plugin prints its own.
+    let help = [OsStr::new("--help"), OsStr::new("-h")];
+    let detect = args.iter().filter(|a| !help.contains(&a.as_os_str()));
+    let matches = root.ignore_errors(true).try_get_matches_from(detect).ok()?;
+    let mut path = Vec::new();
+    let mut current = &matches;
+    while let Some((name, sub)) = current.subcommand() {
+        path.push(name);
+        current = sub;
+    }
+    if path != SUBCOMMAND {
+        return None;
+    }
+    let mut rest = args.iter().skip(1);
+    for name in SUBCOMMAND {
+        rest.find(|a| a.as_os_str() == name)?;
+    }
+    Some(rest.cloned().collect())
+}
+
+// TODO(native-ts-removal): replace `Cmd` with an empty placeholder like
+// `python.rs` whose `run` returns `Error::NotImplemented`, and delete the
+// `soroban-spec-typescript` dependency.
 impl Cmd {
     pub async fn run(&self) -> Result<(), Error> {
         self.execute(false).await
@@ -55,9 +122,12 @@ impl Cmd {
     pub async fn execute(&self, quiet: bool) -> Result<(), Error> {
         let print = Print::new(quiet);
 
+        // TODO(native-ts-removal): delete with the native generator.
         print.warnln(
             "`stellar contract bindings typescript` is deprecated. Use the JavaScript Stellar SDK \
-             instead: https://github.com/stellar/js-stellar-sdk#cli",
+             instead: https://github.com/stellar/js-stellar-sdk#cli. To try it through this \
+             command, install it with `npm install -g @stellar/stellar-sdk` and set \
+             STELLAR_TS_BINDINGS_PLUGIN=true.",
         );
 
         let contract_spec::Fetched { contract, source } =
@@ -115,5 +185,86 @@ impl Cmd {
             self.output_dir
         ));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::Root;
+    use clap::CommandFactory;
+
+    fn forwarded(args: &[&str]) -> Option<Vec<String>> {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        plugin_args(Root::command(), &args)
+            .map(|a| a.iter().map(|s| s.to_string_lossy().into_owned()).collect())
+    }
+
+    #[test]
+    fn forwards_plugin_only_flags() {
+        assert_eq!(
+            forwarded(&[
+                "stellar",
+                "contract",
+                "bindings",
+                "typescript",
+                "--wasm",
+                "x.wasm",
+                "--timeout",
+                "5"
+            ]),
+            Some(vec![
+                "--wasm".into(),
+                "x.wasm".into(),
+                "--timeout".into(),
+                "5".into()
+            ])
+        );
+    }
+
+    #[test]
+    fn allows_global_flags_before_subcommand() {
+        assert_eq!(
+            forwarded(&[
+                "stellar",
+                "-q",
+                "--config-dir",
+                "cfg",
+                "contract",
+                "bindings",
+                "typescript",
+                "--output-dir",
+                "out"
+            ]),
+            Some(vec!["--output-dir".into(), "out".into()])
+        );
+    }
+
+    #[test]
+    fn forwards_help() {
+        assert_eq!(
+            forwarded(&["stellar", "contract", "bindings", "typescript", "--help"]),
+            Some(vec!["--help".into()])
+        );
+    }
+
+    #[test]
+    fn ignores_other_commands() {
+        assert_eq!(
+            forwarded(&["stellar", "contract", "bindings", "rust", "--wasm", "x"]),
+            None
+        );
+        assert_eq!(forwarded(&["stellar", "contract", "build"]), None);
+        assert_eq!(forwarded(&["stellar", "typescript"]), None);
+    }
+
+    #[test]
+    fn opt_in_values() {
+        for v in ["true", "TRUE", "1", "yes", "on"] {
+            assert!(is_enabled(v), "{v}");
+        }
+        for v in ["", "false", "0", "no", "off"] {
+            assert!(!is_enabled(v), "{v}");
+        }
     }
 }
