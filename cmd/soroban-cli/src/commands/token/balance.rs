@@ -61,6 +61,9 @@ pub enum Error {
 
     #[error("could not parse {what} from the contract: {value:?}")]
     ParseResult { what: &'static str, value: String },
+
+    #[error("muxed (M…) accounts are not yet supported")]
+    MuxedNotSupported,
 }
 
 impl Error {
@@ -75,6 +78,7 @@ impl Error {
             Error::ScAddress(_) => "invalid_address",
             Error::Invoke(_) => "invoke",
             Error::Serde(_) | Error::ParseResult { .. } => "internal",
+            Error::MuxedNotSupported => "unsupported",
         }
     }
 }
@@ -115,6 +119,13 @@ impl Cmd {
         let token = self
             .id
             .resolve(&config.locator, &network.network_passphrase)?;
+        // The host rejects a muxed address mid-simulation with an opaque error.
+        if self
+            .account
+            .is_muxed(&config.locator, &network.network_passphrase)
+        {
+            return Err(Error::MuxedNotSupported);
+        }
         let account = self
             .account
             .clone()
