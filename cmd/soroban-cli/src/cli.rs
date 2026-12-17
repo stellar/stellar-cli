@@ -8,7 +8,7 @@ use crate::commands::contract::invoke::Error::ArgParsing;
 use crate::commands::contract::Error::{Deploy, Invoke};
 use crate::commands::Error::Contract;
 use crate::config::{
-    locator::{cli_config_file, cli_config_file_from},
+    locator::{cli_config_file, cli_config_file_from, warn_if_accessible},
     Config,
 };
 use crate::print::Print;
@@ -87,6 +87,16 @@ pub async fn main() {
     });
 
     let printer = Print::new(root.global_args.quiet);
+
+    // The CLI never changes the permissions of its config and data roots, as
+    // they may be shared directories, so only flag them when they're loose.
+    if let Ok(dir) = root.global_args.locator.global_config_path() {
+        warn_if_accessible(&printer, &dir);
+    }
+    if let Ok(dir) = crate::config::data::data_local_dir() {
+        warn_if_accessible(&printer, &dir);
+    }
+
     if let Err(e) = root.run().await {
         // TODO: source is None (should be HelpMessage)
         let _source = commands::Error::source(&e);

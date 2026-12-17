@@ -41,21 +41,25 @@ pub fn data_local_dir() -> Result<std::path::PathBuf, Error> {
     Ok(project_dir()?.data_local_dir().to_path_buf())
 }
 
+/// Entries the CLI owns under the data root. `stellar cache clean` removes only
+/// these, so a data dir pointed at a shared directory keeps everything else.
+pub const DATA_ENTRIES: &[&str] = &["actions", "spec", "bucket", super::upgrade_check::FILE_NAME];
+
 pub fn actions_dir() -> Result<std::path::PathBuf, Error> {
     let dir = data_local_dir()?.join("actions");
-    std::fs::create_dir_all(&dir)?;
+    crate::config::locator::create_hardened_dir(&dir)?;
     Ok(dir)
 }
 
 pub fn spec_dir() -> Result<std::path::PathBuf, Error> {
     let dir = data_local_dir()?.join("spec");
-    std::fs::create_dir_all(&dir)?;
+    crate::config::locator::create_hardened_dir(&dir)?;
     Ok(dir)
 }
 
 pub fn bucket_dir() -> Result<std::path::PathBuf, Error> {
     let dir = data_local_dir()?.join("bucket");
-    std::fs::create_dir_all(&dir)?;
+    crate::config::locator::create_hardened_dir(&dir)?;
     Ok(dir)
 }
 
@@ -214,6 +218,48 @@ mod test {
     use crate::test_utils::with_env_set;
     use serial_test::serial;
     use soroban_spec_tools::test_utils::assert_no_control_chars;
+
+    #[test]
+    #[serial]
+    #[cfg(unix)]
+    fn data_subdirs_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let t = assert_fs::TempDir::new().unwrap();
+        std::fs::set_permissions(t.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let existing = t.path().join("spec");
+        std::fs::create_dir(&existing).unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        with_env_set("STELLAR_DATA_HOME", t.path(), || {
+            for dir in [actions_dir(), spec_dir(), bucket_dir()] {
+                assert_eq!(mode(&dir.unwrap()), 0o700);
+            }
+        });
+        assert_eq!(mode(t.path()), 0o755);
+    }
+
+    #[test]
+    #[serial]
+    fn data_writers_only_create_listed_entries() {
+        let t = assert_fs::TempDir::new().unwrap();
+        with_env_set("STELLAR_DATA_HOME", t.path(), || {
+            let rpc_uri = Url::from_str("http://localhost:8000").unwrap();
+            write(SimulateTransactionResponse::default().into(), &rpc_uri).unwrap();
+            write_spec("hash", &[]).unwrap();
+            bucket_dir().unwrap();
+            crate::config::upgrade_check::UpgradeCheck::default()
+                .save()
+                .unwrap();
+        });
+
+        let unlisted: Vec<String> = std::fs::read_dir(t.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| !DATA_ENTRIES.contains(&name.as_str()))
+            .collect();
+        assert!(unlisted.is_empty(), "add {unlisted:?} to DATA_ENTRIES");
+    }
 
     #[test]
     #[serial]
