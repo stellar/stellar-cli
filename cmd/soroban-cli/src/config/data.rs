@@ -43,19 +43,19 @@ pub fn data_local_dir() -> Result<std::path::PathBuf, Error> {
 
 pub fn actions_dir() -> Result<std::path::PathBuf, Error> {
     let dir = data_local_dir()?.join("actions");
-    std::fs::create_dir_all(&dir)?;
+    crate::config::locator::create_hardened_dir(&dir)?;
     Ok(dir)
 }
 
 pub fn spec_dir() -> Result<std::path::PathBuf, Error> {
     let dir = data_local_dir()?.join("spec");
-    std::fs::create_dir_all(&dir)?;
+    crate::config::locator::create_hardened_dir(&dir)?;
     Ok(dir)
 }
 
 pub fn bucket_dir() -> Result<std::path::PathBuf, Error> {
     let dir = data_local_dir()?.join("bucket");
-    std::fs::create_dir_all(&dir)?;
+    crate::config::locator::create_hardened_dir(&dir)?;
     Ok(dir)
 }
 
@@ -214,6 +214,26 @@ mod test {
     use crate::test_utils::with_env_set;
     use serial_test::serial;
     use soroban_spec_tools::test_utils::assert_no_control_chars;
+
+    #[test]
+    #[serial]
+    #[cfg(unix)]
+    fn data_subdirs_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let t = assert_fs::TempDir::new().unwrap();
+        std::fs::set_permissions(t.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let existing = t.path().join("spec");
+        std::fs::create_dir(&existing).unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        with_env_set("STELLAR_DATA_HOME", t.path(), || {
+            for dir in [actions_dir(), spec_dir(), bucket_dir()] {
+                assert_eq!(mode(&dir.unwrap()), 0o700);
+            }
+        });
+        assert_eq!(mode(t.path()), 0o755);
+    }
 
     #[test]
     #[serial]

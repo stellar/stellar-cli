@@ -768,6 +768,26 @@ fn enforce_hardened_entry(path: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     }
 }
 
+/// Creates `dir` and any missing ancestors at 0700 and hardens `dir` itself.
+/// Pre-existing ancestors are left alone.
+pub(crate) fn create_hardened_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        let (dirs, _) = enforce_hardened_entry(dir);
+        print_permission_updates(&dirs, &[]);
+    }
+
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(dir)?;
+
+    Ok(())
+}
+
 /// Warns when `dir` is accessible by other users. For directories that may be
 /// shared (config and data roots), whose permissions the CLI leaves alone.
 #[allow(unused_variables)]
