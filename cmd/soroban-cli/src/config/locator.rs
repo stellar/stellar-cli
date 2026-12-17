@@ -1442,6 +1442,14 @@ mod tests {
         assert_eq!(mode(&dir), 0o755);
         assert_eq!(mode(&script), 0o755);
         assert_eq!(mode(&unrelated_file), 0o644);
+
+        let unlisted: Vec<String> = std::fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| !["other-tool", "notes.txt"].contains(&name.as_str()))
+            .filter(|name| !CONFIG_ENTRIES.contains(&name.as_str()))
+            .collect();
+        assert!(unlisted.is_empty(), "add {unlisted:?} to CONFIG_ENTRIES");
     }
 
     #[test]
