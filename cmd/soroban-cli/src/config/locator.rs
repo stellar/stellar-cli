@@ -768,6 +768,26 @@ fn enforce_hardened_entry(path: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     }
 }
 
+/// Warns when `dir` is accessible by other users. For directories that may be
+/// shared (config and data roots), whose permissions the CLI leaves alone.
+#[allow(unused_variables)]
+pub(crate) fn warn_if_accessible(print: &Print, dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(meta) = std::fs::metadata(dir) else {
+            return;
+        };
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            print.warnln(format!(
+                "{} is accessible by other users (mode {mode:o}).",
+                dir.display()
+            ));
+        }
+    }
+}
+
 #[cfg(unix)]
 fn print_permission_updates(dirs: &[PathBuf], files: &[PathBuf]) {
     let print = Print::new(false);
@@ -823,23 +843,14 @@ pub fn ensure_directory(dir: PathBuf) -> Result<PathBuf, Error> {
 
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        let existing_mode = std::fs::metadata(parent)
-            .ok()
-            .map(|meta| meta.permissions().mode() & 0o777);
+        use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(parent)
             .map_err(|_| dir_creation_failed(parent))?;
-        // A pre-existing directory may not belong to the CLI (e.g. a shared
-        // config dir), so only flag loose permissions instead of changing them.
-        if let Some(mode) = existing_mode.filter(|mode| mode & 0o077 != 0) {
-            Print::new(false).warnln(format!(
-                "{} is accessible by other users (mode {mode:o}).",
-                parent.display()
-            ));
-        }
+        // Leave a pre-existing parent alone: it may not belong to the CLI
+        // (e.g. a shared config dir).
         let (_, files) = enforce_hardened_entry(&dir);
         print_permission_updates(&[], &files);
     }
