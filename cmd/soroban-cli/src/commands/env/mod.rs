@@ -69,7 +69,11 @@ impl Cmd {
         vars.sort();
 
         for v in vars {
-            println!("{:max_len$} # {}", v.str(), v.source);
+            println!(
+                "{:max_len$} # {}",
+                v.str(),
+                escape_control_characters(&v.source)
+            );
         }
 
         Ok(())
