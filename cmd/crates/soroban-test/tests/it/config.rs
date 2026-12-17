@@ -889,6 +889,73 @@ fn env_does_display_secret_key_when_reveal_is_provided() {
 }
 
 #[test]
+fn env_conceals_secret_shaped_contract_id() {
+    let seed_phrase =
+        "depth decade power loud smile spatial sign movie judge february rate broccoli";
+    for secret in [
+        "SDIY6AQQ75WMD4W46EYB7O6UYMHOCGQHLAQGQTKHDX4J2DYQCHVCQYFD",
+        seed_phrase,
+    ] {
+        let sandbox = TestEnv::default();
+        sandbox
+            .new_assert_cmd("env")
+            .env("STELLAR_CONTRACT_ID", secret)
+            .assert()
+            .stdout(predicate::str::contains(
+                "# STELLAR_CONTRACT_ID=<concealed>",
+            ))
+            .stdout(predicate::str::contains("SDIY6AQQ").not())
+            .stdout(predicate::str::contains("broccoli").not())
+            .success();
+
+        sandbox
+            .new_assert_cmd("env")
+            .arg("STELLAR_CONTRACT_ID")
+            .env("STELLAR_CONTRACT_ID", secret)
+            .assert()
+            .stdout("")
+            .success();
+    }
+}
+
+#[test]
+fn env_reveals_secret_shaped_contract_id_when_reveal_is_provided() {
+    let sandbox = TestEnv::default();
+    sandbox
+        .new_assert_cmd("env")
+        .args(["STELLAR_CONTRACT_ID", "--reveal"])
+        .env(
+            "STELLAR_CONTRACT_ID",
+            "SDIY6AQQ75WMD4W46EYB7O6UYMHOCGQHLAQGQTKHDX4J2DYQCHVCQYFD",
+        )
+        .assert()
+        .stdout("SDIY6AQQ75WMD4W46EYB7O6UYMHOCGQHLAQGQTKHDX4J2DYQCHVCQYFD\n")
+        .success();
+}
+
+#[test]
+fn env_displays_contract_id() {
+    let contract_id = "CCFNZO33IO6GDTPLWWRJ5F34UBXEBOSYGSQJJGVLAJNNULU26CRZR6TM";
+    let sandbox = TestEnv::default();
+    sandbox
+        .new_assert_cmd("env")
+        .env("STELLAR_CONTRACT_ID", contract_id)
+        .assert()
+        .stdout(predicate::str::contains(format!(
+            "STELLAR_CONTRACT_ID={contract_id}"
+        )))
+        .success();
+
+    sandbox
+        .new_assert_cmd("env")
+        .arg("STELLAR_CONTRACT_ID")
+        .env("STELLAR_CONTRACT_ID", contract_id)
+        .assert()
+        .stdout(format!("{contract_id}\n"))
+        .success();
+}
+
+#[test]
 fn env_single_concealed_key_returns_empty() {
     let sandbox = TestEnv::default();
     sandbox

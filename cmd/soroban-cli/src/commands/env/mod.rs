@@ -1,6 +1,6 @@
 use crate::{
     commands::global,
-    config::locator::{self},
+    config::{locator, secret::looks_like_secret},
     env_vars,
     print::Print,
     utils::escape_control_characters,
@@ -108,7 +108,15 @@ impl EnvVar {
     }
 
     fn is_revealed(&self) -> bool {
-        self.reveal || !env_vars::is_concealed(&self.key)
+        if self.reveal {
+            return true;
+        }
+        // A contract id is public, but a secret pasted into it by mistake must
+        // not be printed.
+        if self.key == "STELLAR_CONTRACT_ID" && looks_like_secret(&self.value) {
+            return false;
+        }
+        !env_vars::is_concealed(&self.key)
     }
 
     fn str(&self) -> String {
