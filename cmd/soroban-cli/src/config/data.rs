@@ -41,6 +41,10 @@ pub fn data_local_dir() -> Result<std::path::PathBuf, Error> {
     Ok(project_dir()?.data_local_dir().to_path_buf())
 }
 
+/// Entries the CLI owns under the data root. `stellar cache clean` removes only
+/// these, so a data dir pointed at a shared directory keeps everything else.
+pub const DATA_ENTRIES: &[&str] = &["actions", "spec", "bucket", super::upgrade_check::FILE_NAME];
+
 pub fn actions_dir() -> Result<std::path::PathBuf, Error> {
     let dir = data_local_dir()?.join("actions");
     crate::config::locator::create_hardened_dir(&dir)?;
@@ -233,6 +237,28 @@ mod test {
             }
         });
         assert_eq!(mode(t.path()), 0o755);
+    }
+
+    #[test]
+    #[serial]
+    fn data_writers_only_create_listed_entries() {
+        let t = assert_fs::TempDir::new().unwrap();
+        with_env_set("STELLAR_DATA_HOME", t.path(), || {
+            let rpc_uri = Url::from_str("http://localhost:8000").unwrap();
+            write(SimulateTransactionResponse::default().into(), &rpc_uri).unwrap();
+            write_spec("hash", &[]).unwrap();
+            bucket_dir().unwrap();
+            crate::config::upgrade_check::UpgradeCheck::default()
+                .save()
+                .unwrap();
+        });
+
+        let unlisted: Vec<String> = std::fs::read_dir(t.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| !DATA_ENTRIES.contains(&name.as_str()))
+            .collect();
+        assert!(unlisted.is_empty(), "add {unlisted:?} to DATA_ENTRIES");
     }
 
     #[test]
