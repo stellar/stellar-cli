@@ -111,6 +111,42 @@ async fn balance_fails_when_sac_not_deployed() {
 }
 
 #[tokio::test]
+async fn balance_rejects_muxed_account_with_typed_error() {
+    let sandbox = &TestEnv::new();
+    deploy_sac(sandbox, "native", "test");
+
+    let muxed = "MA3D5KRYM6CB7OWQ6TWYRR3Z4T7GNZLKERYNZGGA5SOAOPIFY6YQGAAAAAAAAAPCICBKU";
+    sandbox
+        .new_assert_cmd("keys")
+        .args(["add", "muxed-account", "--public-key", muxed])
+        .assert()
+        .success();
+
+    for account in [muxed, "muxed-account"] {
+        let stdout = sandbox
+            .new_assert_cmd("token")
+            .args([
+                "balance",
+                "--id",
+                "native",
+                "--account",
+                account,
+                "--output",
+                "json",
+            ])
+            .assert()
+            .failure()
+            .stdout_as_str();
+        let value: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["type"], "unsupported", "got: {stdout}");
+        assert_eq!(
+            value["error"]["message"], "muxed (M…) accounts are not yet supported",
+            "got: {stdout}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn balance_fails_when_contract_not_found() {
     let sandbox = &TestEnv::new();
     // A well-formed contract id that resolves to a plain contract (not a SAC)

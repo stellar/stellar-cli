@@ -94,6 +94,53 @@ async fn allowance_zero_when_never_approved() {
 }
 
 #[tokio::test]
+async fn allowance_rejects_muxed_from_or_spender_with_typed_error() {
+    let sandbox = &TestEnv::new();
+    let test = test_address(sandbox);
+    deploy_sac(sandbox, "native", "test");
+
+    let muxed = "MA3D5KRYM6CB7OWQ6TWYRR3Z4T7GNZLKERYNZGGA5SOAOPIFY6YQGAAAAAAAAAPCICBKU";
+    sandbox
+        .new_assert_cmd("keys")
+        .args(["add", "muxed-account", "--public-key", muxed])
+        .assert()
+        .success();
+
+    for (from, spender) in [
+        (muxed, test.as_str()),
+        (test.as_str(), muxed),
+        ("muxed-account", test.as_str()),
+        (test.as_str(), "muxed-account"),
+    ] {
+        let stdout = sandbox
+            .new_assert_cmd("token")
+            .args([
+                "allowance",
+                "--id",
+                "native",
+                "--from",
+                from,
+                "--spender",
+                spender,
+                "--output",
+                "json",
+            ])
+            .assert()
+            .failure()
+            .stdout_as_str();
+        let value: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(
+            value["error"]["type"], "unsupported",
+            "--from {from} --spender {spender}: {stdout}"
+        );
+        assert_eq!(
+            value["error"]["message"], "muxed (M…) accounts are not yet supported",
+            "--from {from} --spender {spender}: {stdout}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn allowance_fails_when_sac_not_deployed() {
     let sandbox = &TestEnv::new();
     let issuer = new_account(sandbox, "issuer");
