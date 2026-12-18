@@ -14,10 +14,11 @@ stellar contract extend \
     --durability persistent
 ```
 
-This example uses 535,679 ledgers as the new archival TTL. This is the maximum allowable value for this argument on the CLI. This corresponds to roughly 30 days (averaging 5 second ledger close times).
+This example uses 535,679 ledgers as the new archival TTL. This corresponds to roughly 30 days (averaging 5 second ledger close times). The largest value you can use is one ledger less than the network's maximum entry TTL, which is the `max_entry_ttl` value in the output of `stellar network settings`.
 
 When you extend a contract instance, this includes:
 
 - the contract instance itself
 - any `env.storage().instance()` entries in the contract
-- the contract's Wasm code
+
+The contract's Wasm code is a separate entry, which this command does not extend. To extend it, see [Extend a deployed contract's Wasm code TTL](/docs/tools/cli/cookbook/extend-contract-wasm).

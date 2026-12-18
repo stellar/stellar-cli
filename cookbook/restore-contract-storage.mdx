@@ -14,19 +14,25 @@ stellar contract restore \
     --durability persistent
 ```
 
-If your storage entry uses a more advanced storage key, such as `Balance(Address)` in a token contract, you'll need to provide the key in a base64-encoded XDR form:
+If your storage entry uses a more advanced storage key, such as `Balance(Address)` in a token contract, you'll need to provide the key in a base64-encoded XDR form. First, encode the key, replacing `G...` with the address it uses:
+
+```bash cookbooktest.ignore=""
+stellar xdr encode --type ScVal '{"vec":[{"symbol":"Balance"},{"address":"G..."}]}'
+```
+
+Then, pass the output to `--key-xdr`:
 
 ```bash
 stellar contract restore \
     --source S... \
     --network testnet \
     --id C... \
-    --key-xdr AAAABgAAAAHXkotywnA8z+r365/0701QSlWouXn8m0UOoshCtNHOYQAAAA4AAAAHQmFsYW5jZQAAAAAB \
+    --key-xdr AAAA... \
     --durability persistent
 ```
 
 <Info>
 
-Be sure to check out our [guide on creating XDR ledger keys](/docs/build/guides/rpc/generate-ledger-keys-python) for help generating them.
+The `--key-xdr` option takes the storage key on its own, as an `ScVal`, not a whole `LedgerKey`. The [stellar xdr encode](/docs/tools/cli/stellar-cli#stellar-xdr-encode) command builds one from JSON.
 
 </Info>

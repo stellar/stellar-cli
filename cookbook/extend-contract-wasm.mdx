@@ -14,7 +14,7 @@ stellar contract extend \
     --durability persistent
 ```
 
-This example uses 535,679 ledgers as the new archival TTL. This is the maximum allowable value for this argument on the CLI. This corresponds to roughly 30 days (averaging 5 second ledger close times).
+This example uses 535,679 ledgers as the new archival TTL. This corresponds to roughly 30 days (averaging 5 second ledger close times). The largest value you can use is one ledger less than the network's maximum entry TTL, which is the `max_entry_ttl` value in the output of `stellar network settings`.
 
 If you do not have the compiled binary on your local machine, you can still use the CLI to extend the bytecode TTL. You'll need to know the Wasm hash of the installed contract code:
 
