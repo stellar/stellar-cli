@@ -266,14 +266,37 @@ pub mod http {
 pub mod url {
     use url::Url;
 
-    /// Returns the given URL with any password component replaced by the literal
-    /// `redacted`. If the URL is not parseable, it is returned unchanged.
+    /// Query parameter names containing any of these (case-insensitive) have
+    /// their values redacted.
+    const SENSITIVE_QUERY_PARAMS: &[&str] = &["token", "key", "secret", "auth"];
+
+    fn is_sensitive_query_param(name: &str) -> bool {
+        let name = name.to_lowercase();
+        SENSITIVE_QUERY_PARAMS.iter().any(|s| name.contains(s))
+    }
+
+    /// Returns the given URL with the password component and the values of
+    /// credential-like query parameters replaced by the literal `redacted`. If
+    /// the URL is not parseable, it is returned unchanged.
     pub fn redact_url(url: &str) -> String {
         let Ok(mut url) = Url::parse(url) else {
             return url.to_string();
         };
         if url.password().is_some() {
             let _ = url.set_password(Some("redacted"));
+        }
+        let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+        if pairs.iter().any(|(k, _)| is_sensitive_query_param(k)) {
+            url.query_pairs_mut()
+                .clear()
+                .extend_pairs(pairs.iter().map(|(k, v)| {
+                    let v = if is_sensitive_query_param(k) {
+                        "redacted"
+                    } else {
+                        v.as_str()
+                    };
+                    (k.as_str(), v)
+                }));
         }
         url.to_string()
     }
@@ -306,6 +329,59 @@ pub mod url {
             assert!(
                 redacted.contains("rpc.example.com/soroban"),
                 "expected host and path preserved: {redacted}"
+            );
+        }
+
+        #[test]
+        fn replaces_sensitive_query_values_with_placeholder() {
+            let marker = "query_marker_9f3a";
+            for name in [
+                "api_key",
+                "apiKey",
+                "X-Api-Key",
+                "access_token",
+                "Token",
+                "client_secret",
+                "auth",
+                "authorization",
+            ] {
+                let url = format!("https://rpc.example.com/soroban?{name}={marker}");
+                let redacted = redact_url(&url);
+                assert!(!redacted.contains(marker), "{name} leaked: {redacted}");
+                assert_eq!(
+                    redacted,
+                    format!("https://rpc.example.com/soroban?{name}=redacted")
+                );
+            }
+        }
+
+        #[test]
+        fn keeps_non_sensitive_query_params_in_order() {
+            let url = "https://rpc.example.com/soroban?network=testnet&api_key=secret1&page=2";
+            assert_eq!(
+                redact_url(url),
+                "https://rpc.example.com/soroban?network=testnet&api_key=redacted&page=2"
+            );
+        }
+
+        #[test]
+        fn leaves_query_without_sensitive_params_unchanged() {
+            let url = "https://rpc.example.com/soroban?network=test%20net&page=2";
+            assert_eq!(redact_url(url), url);
+        }
+
+        #[test]
+        fn redacts_password_and_query_token_together() {
+            let url = "https://alice:supersecret@rpc.example.com/soroban?token=tok123";
+            let redacted = redact_url(url);
+            assert!(
+                !redacted.contains("supersecret"),
+                "password leaked: {redacted}"
+            );
+            assert!(!redacted.contains("tok123"), "token leaked: {redacted}");
+            assert_eq!(
+                redacted,
+                "https://alice:redacted@rpc.example.com/soroban?token=redacted"
             );
         }
 
