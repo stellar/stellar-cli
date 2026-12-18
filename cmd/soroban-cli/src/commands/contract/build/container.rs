@@ -300,6 +300,9 @@ fn forwarded_build_args(
     for (k, v) in &cmd.build_args.meta {
         args.push(format!("--meta={k}={v}"));
     }
+    if cmd.no_docs {
+        args.push("--no-docs".to_string());
+    }
     // Optimization is forwarded per the image's cli version. To enable it, bare
     // `--optimize` on images >= v23.2.0 (older images lack the flag entirely, so
     // forward nothing). To disable it, `--optimize=false` on images >= v26.1.0;

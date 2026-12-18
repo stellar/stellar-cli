@@ -107,6 +107,10 @@ pub struct Cmd {
     #[arg(long, conflicts_with = "out_dir", help_heading = "Other")]
     pub print_commands_only: bool,
 
+    /// ⚠️ Experimental, may be removed at any time. Strip the docs from all entries in the contract spec (the `contractspecv0` custom section)
+    #[arg(long, help_heading = "Metadata")]
+    pub no_docs: bool,
+
     /// Build inside this container image (e.g.
     /// `docker.io/stellar/stellar-cli:latest`). When set, the build runs in the
     /// container against the bind-mounted working tree instead of locally. Any
@@ -284,6 +288,7 @@ impl Default for Cmd {
             out_dir: None,
             locked: false,
             print_commands_only: false,
+            no_docs: false,
             image: None,
             pull: false,
             build_args: BuildArgs::default(),
@@ -416,14 +421,20 @@ impl Cmd {
                 // type, so markers alone say what is used. Any other contract
                 // records nothing to shake by, and is not filtered.
                 let model = soroban_spec::shaking::model_for_meta(&spec.meta);
+                let mut entries = spec.spec;
                 if model != soroban_spec::shaking::Model::None {
                     // Filter unused types and events by that model's rules, and
                     // deduplicate any exact duplicate entries.
                     let markers = soroban_spec::shaking::find_all(&wasm_bytes);
-                    let mut entries = filter_and_dedup_spec(spec.spec, &markers, model)?;
+                    entries = filter_and_dedup_spec(entries, &markers, model)?;
                     if model == soroban_spec::shaking::Model::References {
                         entries = Self::reduce_spec(&print, &p.name, &self.profile, &entries)?;
                     }
+                }
+                if self.no_docs {
+                    strip_spec_docs(&mut entries);
+                }
+                if model != soroban_spec::shaking::Model::None || self.no_docs {
                     Self::write_spec(&target_file_path, &wasm_bytes, entries)?;
                 }
 
@@ -981,6 +992,55 @@ pub fn filter_and_dedup_spec(
     Ok(filtered)
 }
 
+/// Clears the doc of every spec entry, and of the inputs, fields, cases, and
+/// params within them.
+fn strip_spec_docs(entries: &mut [stellar_xdr::ScSpecEntry]) {
+    use stellar_xdr::{ScSpecEntry, ScSpecUdtUnionCaseV0};
+    for entry in entries {
+        match entry {
+            ScSpecEntry::FunctionV0(f) => {
+                f.doc = StringM::default();
+                for i in &mut f.inputs {
+                    i.doc = StringM::default();
+                }
+            }
+            ScSpecEntry::UdtStructV0(s) => {
+                s.doc = StringM::default();
+                for f in &mut s.fields {
+                    f.doc = StringM::default();
+                }
+            }
+            ScSpecEntry::UdtUnionV0(u) => {
+                u.doc = StringM::default();
+                for c in &mut u.cases {
+                    match c {
+                        ScSpecUdtUnionCaseV0::VoidV0(c) => c.doc = StringM::default(),
+                        ScSpecUdtUnionCaseV0::TupleV0(c) => c.doc = StringM::default(),
+                    }
+                }
+            }
+            ScSpecEntry::UdtEnumV0(e) => {
+                e.doc = StringM::default();
+                for c in &mut e.cases {
+                    c.doc = StringM::default();
+                }
+            }
+            ScSpecEntry::UdtErrorEnumV0(e) => {
+                e.doc = StringM::default();
+                for c in &mut e.cases {
+                    c.doc = StringM::default();
+                }
+            }
+            ScSpecEntry::EventV0(e) => {
+                e.doc = StringM::default();
+                for p in &mut e.params {
+                    p.doc = StringM::default();
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1081,6 +1141,57 @@ mod tests {
         assert!(msg.contains("mycrate::Missing"), "{msg}");
         assert!(msg.contains("[profile.release]"), "{msg}");
         assert!(msg.contains("lto"), "{msg}");
+    }
+
+    #[test]
+    fn strip_spec_docs_clears_all_docs() {
+        use stellar_xdr::{
+            ScSpecEntry, ScSpecFunctionInputV0, ScSpecFunctionV0, ScSpecTypeDef,
+            ScSpecUdtUnionCaseV0, ScSpecUdtUnionCaseVoidV0, ScSpecUdtUnionV0, VecM,
+        };
+
+        let doc: StringM<1024> = "doc".to_string().try_into().unwrap();
+        let mut entries = vec![
+            ScSpecEntry::FunctionV0(ScSpecFunctionV0 {
+                doc: doc.clone(),
+                name: "f".try_into().unwrap(),
+                inputs: vec![ScSpecFunctionInputV0 {
+                    doc: doc.clone(),
+                    name: "a".try_into().unwrap(),
+                    type_: ScSpecTypeDef::U32,
+                }]
+                .try_into()
+                .unwrap(),
+                outputs: VecM::default(),
+            }),
+            ScSpecEntry::UdtUnionV0(ScSpecUdtUnionV0 {
+                doc: doc.clone(),
+                lib: StringM::default(),
+                name: "U".try_into().unwrap(),
+                cases: vec![ScSpecUdtUnionCaseV0::VoidV0(ScSpecUdtUnionCaseVoidV0 {
+                    doc: doc.clone(),
+                    name: "A".try_into().unwrap(),
+                })]
+                .try_into()
+                .unwrap(),
+            }),
+        ];
+
+        strip_spec_docs(&mut entries);
+
+        let ScSpecEntry::FunctionV0(f) = &entries[0] else {
+            panic!()
+        };
+        assert!(f.doc.is_empty());
+        assert!(f.inputs[0].doc.is_empty());
+        let ScSpecEntry::UdtUnionV0(u) = &entries[1] else {
+            panic!()
+        };
+        assert!(u.doc.is_empty());
+        let ScSpecUdtUnionCaseV0::VoidV0(c) = &u.cases[0] else {
+            panic!()
+        };
+        assert!(c.doc.is_empty());
     }
 
     #[test]
