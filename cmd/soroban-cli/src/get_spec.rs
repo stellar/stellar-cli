@@ -45,7 +45,14 @@ pub async fn get_remote_contract_spec(
     )?;
     tracing::trace!(?network);
     let client = network.rpc_client()?;
-    // Get contract data
+    get_contract_spec(&client, contract_id, global_args).await
+}
+
+pub(crate) async fn get_contract_spec(
+    client: &rpc::Client,
+    contract_id: &[u8; 32],
+    global_args: Option<&global::Args>,
+) -> Result<Vec<ScSpecEntry>, Error> {
     let r = client.get_contract_data(contract_id).await?;
     tracing::trace!("{r:?}");
 
@@ -65,11 +72,11 @@ pub async fn get_remote_contract_spec(
             soroban_spec::read::parse_raw(&stellar_asset_spec::xdr())?
         }
         ContractExecutable::Wasm(hash) => {
-            get_spec_for_wasm_hash(&client, &hash, global_args).await?
+            get_spec_for_wasm_hash(client, &hash, global_args).await?
         }
         ContractExecutable::ExternalRef(external_ref) => {
-            let hash = resolve_external_ref_wasm_hash(&client, &external_ref).await?;
-            get_spec_for_wasm_hash(&client, &hash, global_args).await?
+            let hash = resolve_external_ref_wasm_hash(client, &external_ref).await?;
+            get_spec_for_wasm_hash(client, &hash, global_args).await?
         }
     })
 }

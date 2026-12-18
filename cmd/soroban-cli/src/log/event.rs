@@ -1,8 +1,13 @@
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+
+use futures::{stream, StreamExt};
 use soroban_spec_tools::event::DecodedEvent;
 use soroban_spec_tools::{sanitize, terminal_json, Spec};
 use tracing::debug;
 
 use crate::utils::XDR_DEPTH_LIMIT;
+use crate::{commands::global, get_spec::get_contract_spec, rpc};
 use crate::{print::Print, xdr};
 use xdr::{
     ContractEvent, ContractEventBody, ContractEventType, ContractEventV0, DiagnosticEvent, WriteXdr,
@@ -51,28 +56,72 @@ pub fn contract(events: &[DiagnosticEvent], print: &Print) {
     contract_with_spec(events, print, None);
 }
 
-/// Render a contract event, decoding it with `spec` only if the invoked contract emitted it.
-///
-/// The spec comes from the invoked contract, so it is only trusted to describe that
-/// contract's own events. Events emitted by any other contract (e.g. a token transfer
-/// made during the call) are always rendered raw; otherwise the invoked contract could
-/// relabel or hide what other contracts did.
+type EventSpecs<'a> = HashMap<xdr::ContractId, Cow<'a, Spec>>;
+
+async fn invocation_specs<'a>(
+    events: &[DiagnosticEvent],
+    invoked: &stellar_strkey::Contract,
+    spec: &'a Spec,
+    client: &rpc::Client,
+    global: &global::Args,
+) -> EventSpecs<'a> {
+    const MAX_CONCURRENT_LOOKUPS: usize = 4;
+
+    let invoked = xdr::ContractId(xdr::Hash(invoked.0));
+    let emitters: HashSet<_> = events
+        .iter()
+        .filter(|e| e.event.type_ == ContractEventType::Contract)
+        .filter_map(|e| e.event.contract_id.as_ref())
+        .filter(|id| **id != invoked)
+        .cloned()
+        .collect();
+
+    let mut specs: EventSpecs = stream::iter(emitters)
+        .map(|id| async move {
+            match get_contract_spec(client, &id.0 .0, Some(global)).await {
+                Ok(entries) => Some((id, Cow::Owned(Spec(Some(entries))))),
+                Err(e) => {
+                    debug!("Could not load event spec for {id}: {e}");
+                    None
+                }
+            }
+        })
+        .buffer_unordered(MAX_CONCURRENT_LOOKUPS)
+        .filter_map(std::future::ready)
+        .collect()
+        .await;
+    specs.insert(invoked, Cow::Borrowed(spec));
+    specs
+}
+
+pub(crate) async fn invocation(
+    events: &[DiagnosticEvent],
+    print: &Print,
+    invoked: &stellar_strkey::Contract,
+    spec: &Spec,
+    client: &rpc::Client,
+    global: &global::Args,
+) {
+    all(events);
+    if print.quiet {
+        return;
+    }
+    let specs = invocation_specs(events, invoked, spec, client, global).await;
+    print_contract_events(events, print, &specs);
+}
+
+// Only the emitter's spec can name an event, even when two contracts use the same topics.
 fn format_contract_event(
     contract_id: &xdr::ContractId,
     status: &str,
     topics: &[xdr::ScVal],
     data: &xdr::ScVal,
-    spec: Option<(&stellar_strkey::Contract, &Spec)>,
+    specs: &EventSpecs,
 ) -> String {
-    if let Some((invoked, spec)) = spec {
-        if contract_id.0 .0 == invoked.0 {
-            let contract_id_str = contract_id.to_string();
-            match spec.decode_event(&contract_id_str, topics, data) {
-                Ok(decoded) => return format_decoded_event(&decoded, status),
-                Err(e) => {
-                    debug!("Event from {contract_id} not decoded: {e}.");
-                }
-            }
+    if let Some(spec) = specs.get(contract_id) {
+        match spec.decode_event(&contract_id.to_string(), topics, data) {
+            Ok(decoded) => return format_decoded_event(&decoded, status),
+            Err(e) => debug!("Event from {contract_id} not decoded: {e}."),
         }
     }
 
@@ -82,20 +131,20 @@ fn format_contract_event(
     format!("{contract_id} - {status} - Event: {topics_json} = {data_json}")
 }
 
-/// Display contract events, using the self-describing format for the invoked contract's own events
-///
-/// When `spec` (the invoked contract's id and spec) is provided, events emitted by that
-/// contract are decoded into human-readable output with named parameters. Everything
-/// else is printed in raw format:
-/// - No spec is provided
-/// - The event was emitted by a different contract
-/// - Event doesn't match any spec
-/// - Decode fails
+/// Decode events from the supplied contract and print other events in raw format.
 pub fn contract_with_spec(
     events: &[DiagnosticEvent],
     print: &Print,
     spec: Option<(&stellar_strkey::Contract, &Spec)>,
 ) {
+    let mut specs = EventSpecs::new();
+    if let Some((id, spec)) = spec {
+        specs.insert(xdr::ContractId(xdr::Hash(id.0)), Cow::Borrowed(spec));
+    }
+    print_contract_events(events, print, &specs);
+}
+
+fn print_contract_events(events: &[DiagnosticEvent], print: &Print, specs: &EventSpecs) {
     for event in events.iter().cloned() {
         match event {
             DiagnosticEvent {
@@ -120,7 +169,7 @@ pub fn contract_with_spec(
                     status,
                     &topics,
                     &data,
-                    spec,
+                    specs,
                 ));
             }
 
@@ -323,7 +372,7 @@ mod tests {
             "Success",
             &transfer_topics(),
             &xdr::ScVal::Void,
-            Some((&invoked, &spec)),
+            &EventSpecs::from([(xdr::ContractId(xdr::Hash(invoked.0)), Cow::Borrowed(&spec))]),
         );
         assert!(line.contains("Refund (transfer)"), "{line}");
     }
@@ -342,10 +391,121 @@ mod tests {
             "Success",
             &transfer_topics(),
             &data,
-            Some((&invoked, &spec)),
+            &EventSpecs::from([(xdr::ContractId(xdr::Hash(invoked.0)), Cow::Borrowed(&spec))]),
         );
         assert!(!line.contains("Refund"), "{line}");
         assert!(line.contains("5000000000"), "amount must be shown: {line}");
+    }
+
+    fn contract_event(id: u8) -> DiagnosticEvent {
+        DiagnosticEvent {
+            in_successful_contract_call: true,
+            event: ContractEvent {
+                type_: ContractEventType::Contract,
+                contract_id: Some(xdr::ContractId(xdr::Hash([id; 32]))),
+                ..Default::default()
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn invocation_fetches_each_other_emitter_once_and_decodes_its_events() {
+        let mut server = mockito::Server::new_async().await;
+        let client = rpc::Client::new(&server.url()).unwrap();
+        let token = xdr::ContractId(xdr::Hash([3; 32]));
+        let key = xdr::LedgerKey::ContractData(xdr::LedgerKeyContractData {
+            contract: xdr::ScAddress::Contract(token.clone()),
+            key: xdr::ScVal::LedgerKeyContractInstance,
+            durability: xdr::ContractDataDurability::Persistent,
+        })
+        .to_xdr_base64(xdr::Limits::none())
+        .unwrap();
+        let entry = xdr::LedgerEntryData::ContractData(xdr::ContractDataEntry {
+            contract: xdr::ScAddress::Contract(token.clone()),
+            key: xdr::ScVal::LedgerKeyContractInstance,
+            val: xdr::ScVal::ContractInstance(xdr::ScContractInstance {
+                executable: xdr::ContractExecutable::StellarAsset,
+                storage: None,
+            }),
+            ..Default::default()
+        });
+        let lookup = server
+            .mock("POST", "/")
+            .match_body(mockito::Matcher::PartialJson(json!({
+                "method": "getLedgerEntries", "params": { "keys": [key] }
+            })))
+            .with_body(
+                json!({
+                    "jsonrpc": "2.0", "id": 0, "result": {
+                        "latestLedger": 1, "entries": [{
+                            "key": key, "lastModifiedLedgerSeq": 1,
+                            "xdr": entry.to_xdr_base64(xdr::Limits::none()).unwrap()
+                        }]
+                    }
+                })
+                .to_string(),
+            )
+            .expect(1)
+            .create_async()
+            .await;
+
+        let mut log = contract_event(4);
+        log.event.type_ = ContractEventType::Diagnostic;
+        let events = [contract_event(2), contract_event(3), log, contract_event(3)];
+        let spec = refund_spec();
+        let specs = invocation_specs(
+            &events,
+            &stellar_strkey::Contract([2; 32]),
+            &spec,
+            &client,
+            &global::Args::default(),
+        )
+        .await;
+        lookup.assert_async().await;
+        assert_eq!(specs.len(), 2);
+
+        let mut topics = transfer_topics();
+        topics.push(xdr::ScVal::String(xdr::ScString(
+            "native".try_into().unwrap(),
+        )));
+        let amount = xdr::ScVal::I128(xdr::Int128Parts { hi: 0, lo: 100 });
+        let line = format_contract_event(&token, "Success", &topics, &amount, &specs);
+        assert!(line.contains("TransferWithAmountOnly (transfer)"), "{line}");
+        assert!(line.contains("amount:"), "{line}");
+        assert!(!line.contains("Refund"), "{line}");
+    }
+
+    #[tokio::test]
+    async fn missing_emitter_spec_preserves_raw_event_and_invoked_spec() {
+        let mut server = mockito::Server::new_async().await;
+        let client = rpc::Client::new(&server.url()).unwrap();
+        let lookup = server
+            .mock("POST", "/")
+            .with_body(r#"{"jsonrpc":"2.0","id":0,"result":{"latestLedger":1,"entries":[]}}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let spec = refund_spec();
+        let specs = invocation_specs(
+            &[contract_event(3), contract_event(3)],
+            &stellar_strkey::Contract([2; 32]),
+            &spec,
+            &client,
+            &global::Args::default(),
+        )
+        .await;
+        lookup.assert_async().await;
+        let render = |id| {
+            format_contract_event(
+                &xdr::ContractId(xdr::Hash([id; 32])),
+                "Success",
+                &transfer_topics(),
+                &xdr::ScVal::Void,
+                &specs,
+            )
+        };
+        assert!(render(2).contains("Refund (transfer)"));
+        assert!(render(3).contains(r#""symbol":"transfer""#));
     }
 
     #[test]
@@ -356,7 +516,7 @@ mod tests {
             "Success",
             &transfer_topics(),
             &xdr::ScVal::Void,
-            None,
+            &EventSpecs::default(),
         );
         assert!(line.contains("\"symbol\":\"transfer\""), "{line}");
     }
