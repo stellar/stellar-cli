@@ -252,3 +252,102 @@ async fn paid_retry_returns_the_resource_and_receipt() {
         json!("application/octet-stream")
     );
 }
+
+/// Mock the paid retry: any request carrying a payment proof gets `status`
+/// with `headers` and `body`.
+fn mock_paid_reply<'a>(
+    server: &'a MockServer,
+    status: u16,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> httpmock::Mock<'a> {
+    server.mock(|when, then| {
+        when.method(GET).path("/pay").matches(has_payment_signature);
+        let then = headers
+            .iter()
+            .fold(then.status(status), |then, (name, value)| {
+                then.header(*name, *value)
+            });
+        then.body(body);
+    })
+}
+
+/// The `test` identity as each secret form: its secret key and its seed phrase.
+fn secret_sources(sandbox: &TestEnv) -> [String; 2] {
+    let secret = |args: &[&str]| {
+        sandbox
+            .new_assert_cmd("keys")
+            .args(args)
+            .assert()
+            .success()
+            .stdout_as_str()
+            .trim()
+            .to_string()
+    };
+    [
+        secret(&["secret", "test"]),
+        secret(&["secret", "test", "--phrase"]),
+    ]
+}
+
+/// Pay with each secret form of the `test` identity and expect the paid reply
+/// to be reported as an unknown outcome that points at the payer's account.
+fn assert_paid_reply_is_unconfirmed(status: u16, headers: &[(&str, &str)], body: &str) {
+    let sandbox = &TestEnv::new();
+    let (asset, pay_to) = setup(sandbox);
+    let payer = test_address(sandbox);
+
+    let server = MockServer::start();
+    let challenge_mock = mock_challenge(&server, &challenge(&asset, &pay_to, 1_000_000));
+    let paid_mock = mock_paid_reply(&server, status, headers, body);
+
+    for source in secret_sources(sandbox) {
+        let output = sandbox
+            .new_assert_cmd("checkout")
+            .args([
+                &server.url("/pay"),
+                "--source-account",
+                &source,
+                "--output",
+                "json",
+            ])
+            .assert()
+            .failure();
+        let stdout = String::from_utf8_lossy(&output.get_output().stdout).to_string();
+        let stderr = String::from_utf8_lossy(&output.get_output().stderr).to_string();
+        assert!(!stdout.contains(&source));
+        assert!(!stderr.contains(&source));
+
+        let error: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(error["error"]["type"], json!("payment_outcome_unknown"));
+        let message = error["error"]["message"].as_str().unwrap();
+        assert!(message.contains(&format!(
+            "the payment may have settled, so check {payer} before retrying"
+        )));
+    }
+    challenge_mock.assert_hits(2);
+    paid_mock.assert_hits(2);
+}
+
+#[tokio::test]
+async fn server_error_after_payment_may_have_settled() {
+    assert_paid_reply_is_unconfirmed(
+        502,
+        &[],
+        r#"{"error":"Facilitator settle request timed out"}"#,
+    );
+}
+
+#[tokio::test]
+async fn failed_settlement_after_payment_may_have_settled() {
+    // {"success":false,"errorReason":"Facilitator settle failed (502)","transaction":""}
+    let settlement = "eyJzdWNjZXNzIjpmYWxzZSwiZXJyb3JSZWFzb24iOiJGYWNpbGl0YXRvciBzZXR0bGUgZmFpbGVkICg1MDIpIiwidHJhbnNhY3Rpb24iOiIifQ==";
+    assert_paid_reply_is_unconfirmed(402, &[("payment-response", settlement)], "{}");
+}
+
+#[tokio::test]
+async fn new_challenge_after_payment_may_have_settled() {
+    // {"x402Version":2,"accepts":[],"error":"invalid_exact_stellar_payload_malformed"}
+    let challenge = "eyJ4NDAyVmVyc2lvbiI6MiwiYWNjZXB0cyI6W10sImVycm9yIjoiaW52YWxpZF9leGFjdF9zdGVsbGFyX3BheWxvYWRfbWFsZm9ybWVkIn0=";
+    assert_paid_reply_is_unconfirmed(402, &[("payment-required", challenge)], "{}");
+}
