@@ -31,7 +31,7 @@ use crate::{
 
 pub mod archive;
 pub mod container;
-pub mod offline_docs;
+pub mod offchain_docs;
 pub(crate) mod source_archive;
 
 /// A built WASM artifact with its package name and file path.
@@ -108,9 +108,9 @@ pub struct Cmd {
     #[arg(long, conflicts_with = "out_dir", help_heading = "Other")]
     pub print_commands_only: bool,
 
-    /// ⚠️ Experimental, may be removed at any time. Move the docs from all entries in the contract spec (the `contractspecv0` custom section) into an HTML file written next to the wasm file
+    /// ⚠️ Experimental, may be removed at any time. Move the docs from all entries in the contract spec (the `contractspecv0` custom section) into an HTML file, `<crate>-docs.html`, written to the out dir if set, otherwise to the workspace root
     #[arg(long, help_heading = "Metadata")]
-    pub offline_docs: bool,
+    pub offchain_docs: bool,
 
     /// Build inside this container image (e.g.
     /// `docker.io/stellar/stellar-cli:latest`). When set, the build runs in the
@@ -233,11 +233,11 @@ pub enum Error {
     #[error("writing wasm file: {0}")]
     WritingWasmFile(io::Error),
 
-    #[error("generating offline docs: {0}")]
-    GeneratingOfflineDocs(#[from] askama::Error),
+    #[error("generating offchain docs: {0}")]
+    GeneratingOffchainDocs(#[from] offchain_docs::Error),
 
-    #[error("writing offline docs file: {0}")]
-    WritingOfflineDocs(io::Error),
+    #[error("writing offchain docs file: {0}")]
+    WritingOffchainDocs(io::Error),
 
     #[error("invalid meta entry: {0}")]
     MetaArg(String),
@@ -295,7 +295,7 @@ impl Default for Cmd {
             out_dir: None,
             locked: false,
             print_commands_only: false,
-            offline_docs: false,
+            offchain_docs: false,
             image: None,
             pull: false,
             build_args: BuildArgs::default(),
@@ -438,14 +438,16 @@ impl Cmd {
                         entries = Self::reduce_spec(&print, &p.name, &self.profile, &entries)?;
                     }
                 }
-                let offline_docs = if self.offline_docs {
-                    let html = offline_docs::generate(&p.name, &entries)?;
+                let offchain_docs = if self.offchain_docs {
+                    let sdk_major_version =
+                        soroban_spec_rust::sdk_major_version_from_meta(&spec.meta);
+                    let html = offchain_docs::generate(&p.name, &entries, sdk_major_version)?;
                     strip_spec_docs(&mut entries);
                     Some(html)
                 } else {
                     None
                 };
-                if model != soroban_spec::shaking::Model::None || self.offline_docs {
+                if model != soroban_spec::shaking::Model::None || self.offchain_docs {
                     Self::write_spec(&target_file_path, &wasm_bytes, entries)?;
                 }
 
@@ -481,10 +483,14 @@ impl Cmd {
                     );
                 }
 
-                if let Some(html) = offline_docs {
-                    let docs_path = final_path.with_extension("html");
-                    fs::write(&docs_path, html).map_err(Error::WritingOfflineDocs)?;
-                    print.infoln(format!("Offline docs written to {}", docs_path.display()));
+                if let Some(html) = offchain_docs {
+                    let docs_dir = self
+                        .out_dir
+                        .as_deref()
+                        .unwrap_or(metadata.workspace_root.as_std_path());
+                    let docs_path = docs_dir.join(offchain_docs::file_name(&p.name));
+                    fs::write(&docs_path, html).map_err(Error::WritingOffchainDocs)?;
+                    print.infoln(format!("Offchain docs written to {}", docs_path.display()));
                 }
 
                 Self::print_build_summary(

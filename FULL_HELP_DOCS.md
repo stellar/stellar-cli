@@ -408,7 +408,7 @@ To view the commands that will be executed, without executing them, use the --pr
 
 ###### **Metadata:**
 
-- `--offline-docs` — ⚠️ Experimental, may be removed at any time. Move the docs from all entries in the contract spec (the `contractspecv0` custom section) into an HTML file written next to the wasm file
+- `--offchain-docs` — ⚠️ Experimental, may be removed at any time. Move the docs from all entries in the contract spec (the `contractspecv0` custom section) into an HTML file, `<crate>-docs.html`, written to the out dir if set, otherwise to the workspace root
 - `--meta <META>` — Add key-value to contract meta (adds the meta to the `contractmetav0` custom section)
 
 ###### **Options:**

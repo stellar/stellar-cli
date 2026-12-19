@@ -118,6 +118,8 @@ rustc_version = "0.4.1"
 tar = "0.4.40"
 ignore = "0.4.26"
 askama = { version = "0.15", default-features = false, features = ["derive", "std"] }
+syn = { version = "2.0", features = ["full"] }
+prettyplease = "0.2"
 
 # Used to read the current uid/gid so container builds don't leave root-owned
 # artifacts on Linux bind mounts.

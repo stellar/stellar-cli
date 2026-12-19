@@ -300,8 +300,8 @@ fn forwarded_build_args(
     for (k, v) in &cmd.build_args.meta {
         args.push(format!("--meta={k}={v}"));
     }
-    if cmd.offline_docs {
-        args.push("--offline-docs".to_string());
+    if cmd.offchain_docs {
+        args.push("--offchain-docs".to_string());
     }
     // Optimization is forwarded per the image's cli version. To enable it, bare
     // `--optimize` on images >= v23.2.0 (older images lack the flag entirely, so
@@ -727,10 +727,13 @@ fn collect_built_contracts(
             if src.exists() {
                 std::fs::copy(&src, &dest).map_err(super::Error::CopyingWasmFile)?;
             }
-            let docs_src = src.with_extension("html");
-            if cmd.offline_docs && docs_src.exists() {
-                std::fs::copy(&docs_src, dest.with_extension("html"))
-                    .map_err(super::Error::WritingOfflineDocs)?;
+            // The container writes the docs to the workspace root, as it is
+            // not given the out dir, so move them to the out dir.
+            let docs_src = workspace_root.join(super::offchain_docs::file_name(&p.name));
+            if cmd.offchain_docs && docs_src.exists() {
+                let docs_dest = out_dir.join(super::offchain_docs::file_name(&p.name));
+                std::fs::copy(&docs_src, docs_dest).map_err(super::Error::WritingOffchainDocs)?;
+                std::fs::remove_file(&docs_src).map_err(super::Error::WritingOffchainDocs)?;
             }
             dest
         } else {
