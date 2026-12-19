@@ -117,6 +117,7 @@ serde_with = "3.11.0"
 rustc_version = "0.4.1"
 tar = "0.4.40"
 ignore = "0.4.26"
+askama = { version = "0.15", default-features = false, features = ["derive", "std"] }
 
 # Used to read the current uid/gid so container builds don't leave root-owned
 # artifacts on Linux bind mounts.

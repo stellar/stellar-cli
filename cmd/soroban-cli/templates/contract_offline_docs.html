@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ name }} - Contract Docs</title>
+<style>
+:root {
+  --bg: #fff; --fg: #1f1f1f; --muted: #5f5f5f; --sidebar-bg: #f5f5f5;
+  --border: #e0e0e0; --code-bg: #f5f5f5; --link: #2a6ebb;
+  --fn: #ad7c37; --type: #2f8a7f; --event: #8a3fae;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #353535; --fg: #ddd; --muted: #a8a8a8; --sidebar-bg: #505050;
+    --border: #5a5a5a; --code-bg: #2a2a2a; --link: #d2991d;
+    --fn: #2bab63; --type: #2dbfb8; --event: #c78ee8;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; display: flex; min-height: 100vh; background: var(--bg); color: var(--fg);
+  font: 16px/1.5 "Source Serif 4", "Source Serif Pro", Georgia, serif;
+}
+code, pre, .sidebar, h1, h2, h3 { font-family: "Fira Sans", -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+pre, code { font-family: "Source Code Pro", ui-monospace, Menlo, Consolas, monospace; font-size: 0.875em; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.sidebar {
+  width: 260px; flex-shrink: 0; background: var(--sidebar-bg); padding: 1rem;
+  position: sticky; top: 0; height: 100vh; overflow-y: auto; font-size: 0.9rem;
+}
+.sidebar h2 { font-size: 1.2rem; margin: 0 0 1rem; word-break: break-all; }
+.sidebar h3 { font-size: 1rem; margin: 1rem 0 0.25rem; }
+.sidebar ul { list-style: none; margin: 0; padding: 0; }
+.sidebar li { padding: 0.1rem 0 0.1rem 0.5rem; word-break: break-all; }
+main { flex: 1; padding: 1.5rem 2.5rem; max-width: 960px; min-width: 0; }
+main > h1 { font-size: 1.6rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem; }
+main > h2 { font-size: 1.35rem; border-bottom: 1px solid var(--border); margin-top: 2.5rem; padding-bottom: 0.3rem; }
+.item { margin: 1.5rem 0 2rem; }
+.item h3 { font-size: 1.1rem; margin: 0 0 0.5rem; }
+.item h3 .kind { color: var(--muted); font-weight: normal; }
+.item h3 .name { color: var(--type); }
+.item.fn h3 .name { color: var(--fn); }
+.item.event h3 .name { color: var(--event); }
+pre.sig {
+  background: var(--code-bg); padding: 0.75rem 1rem; border-radius: 6px;
+  overflow-x: auto; white-space: pre; margin: 0 0 0.75rem;
+}
+.docblock { white-space: pre-wrap; margin: 0 0 0.75rem; }
+.members { margin: 0.5rem 0 0 1rem; }
+.members h4 { font-family: "Fira Sans", -apple-system, sans-serif; font-size: 0.95rem; margin: 0.75rem 0 0.25rem; }
+.member { margin: 0.25rem 0 0.5rem; }
+.member .docblock { margin: 0.1rem 0 0 1.5rem; }
+.empty { color: var(--muted); font-style: italic; }
+</style>
+</head>
+<body>
+<nav class="sidebar">
+<h2>{{ name }}</h2>
+{%- for section in sections %}
+<h3><a href="#{{ section.prefix }}s">{{ section.title }}</a></h3>
+<ul>
+{%- for item in section.items %}
+<li><a href="#{{ section.prefix }}.{{ item.name }}">{{ item.name }}</a></li>
+{%- endfor %}
+</ul>
+{%- endfor %}
+</nav>
+<main>
+<h1>Contract <code>{{ name }}</code></h1>
+{%- for section in sections %}
+<h2 id="{{ section.prefix }}s">{{ section.title }}</h2>
+{%- for item in section.items %}
+<section class="item {{ section.prefix }}" id="{{ section.prefix }}.{{ item.name }}">
+<h3><span class="kind">{{ section.kind }}</span> <a class="name" href="#{{ section.prefix }}.{{ item.name }}">{{ item.name }}</a></h3>
+<pre class="sig">{{ item.signature }}</pre>
+{%- if !item.doc.is_empty() %}
+<div class="docblock">{{ item.doc }}</div>
+{%- endif %}
+{%- if !item.members.is_empty() %}
+<div class="members">
+<h4>{{ item.members_title }}</h4>
+{%- for member in item.members %}
+<div class="member"><code>{{ member.label }}</code>
+{%- if !member.doc.is_empty() %}
+<div class="docblock">{{ member.doc }}</div>
+{%- endif %}
+</div>
+{%- endfor %}
+</div>
+{%- endif %}
+</section>
+{%- endfor %}
+{%- else %}
+<p class="empty">The contract spec has no entries.</p>
+{%- endfor %}
+</main>
+</body>
+</html>

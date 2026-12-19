@@ -300,8 +300,8 @@ fn forwarded_build_args(
     for (k, v) in &cmd.build_args.meta {
         args.push(format!("--meta={k}={v}"));
     }
-    if cmd.no_docs {
-        args.push("--no-docs".to_string());
+    if cmd.offline_docs {
+        args.push("--offline-docs".to_string());
     }
     // Optimization is forwarded per the image's cli version. To enable it, bare
     // `--optimize` on images >= v23.2.0 (older images lack the flag entirely, so
@@ -726,6 +726,11 @@ fn collect_built_contracts(
             let dest = out_dir.join(&file);
             if src.exists() {
                 std::fs::copy(&src, &dest).map_err(super::Error::CopyingWasmFile)?;
+            }
+            let docs_src = src.with_extension("html");
+            if cmd.offline_docs && docs_src.exists() {
+                std::fs::copy(&docs_src, dest.with_extension("html"))
+                    .map_err(super::Error::WritingOfflineDocs)?;
             }
             dest
         } else {

@@ -31,6 +31,7 @@ use crate::{
 
 pub mod archive;
 pub mod container;
+pub mod offline_docs;
 pub(crate) mod source_archive;
 
 /// A built WASM artifact with its package name and file path.
@@ -107,9 +108,9 @@ pub struct Cmd {
     #[arg(long, conflicts_with = "out_dir", help_heading = "Other")]
     pub print_commands_only: bool,
 
-    /// ⚠️ Experimental, may be removed at any time. Strip the docs from all entries in the contract spec (the `contractspecv0` custom section)
+    /// ⚠️ Experimental, may be removed at any time. Move the docs from all entries in the contract spec (the `contractspecv0` custom section) into an HTML file written next to the wasm file
     #[arg(long, help_heading = "Metadata")]
-    pub no_docs: bool,
+    pub offline_docs: bool,
 
     /// Build inside this container image (e.g.
     /// `docker.io/stellar/stellar-cli:latest`). When set, the build runs in the
@@ -232,6 +233,12 @@ pub enum Error {
     #[error("writing wasm file: {0}")]
     WritingWasmFile(io::Error),
 
+    #[error("generating offline docs: {0}")]
+    GeneratingOfflineDocs(#[from] askama::Error),
+
+    #[error("writing offline docs file: {0}")]
+    WritingOfflineDocs(io::Error),
+
     #[error("invalid meta entry: {0}")]
     MetaArg(String),
 
@@ -288,7 +295,7 @@ impl Default for Cmd {
             out_dir: None,
             locked: false,
             print_commands_only: false,
-            no_docs: false,
+            offline_docs: false,
             image: None,
             pull: false,
             build_args: BuildArgs::default(),
@@ -431,10 +438,14 @@ impl Cmd {
                         entries = Self::reduce_spec(&print, &p.name, &self.profile, &entries)?;
                     }
                 }
-                if self.no_docs {
+                let offline_docs = if self.offline_docs {
+                    let html = offline_docs::generate(&p.name, &entries)?;
                     strip_spec_docs(&mut entries);
-                }
-                if model != soroban_spec::shaking::Model::None || self.no_docs {
+                    Some(html)
+                } else {
+                    None
+                };
+                if model != soroban_spec::shaking::Model::None || self.offline_docs {
                     Self::write_spec(&target_file_path, &wasm_bytes, entries)?;
                 }
 
@@ -468,6 +479,12 @@ impl Cmd {
                         "Optimization skipped: stellar-cli was installed without the `additional-libs` feature. \
                          Reinstall with `--features additional-libs` to enable."
                     );
+                }
+
+                if let Some(html) = offline_docs {
+                    let docs_path = final_path.with_extension("html");
+                    fs::write(&docs_path, html).map_err(Error::WritingOfflineDocs)?;
+                    print.infoln(format!("Offline docs written to {}", docs_path.display()));
                 }
 
                 Self::print_build_summary(
