@@ -61,9 +61,7 @@ fn format_invocation(
             if !args.is_empty() {
                 let _ = writeln!(result, "{prefix}  Args:");
                 for arg in args {
-                    let rendered = soroban_spec_tools::to_string(arg)
-                        .unwrap_or(String::from("<unable to parse>"));
-                    let _ = writeln!(result, "{prefix}    {}", sanitize(&rendered));
+                    let _ = writeln!(result, "{prefix}    {}", render_arg(arg));
                 }
             }
         }
@@ -139,12 +137,25 @@ fn format_create_contract(
         if !args.is_empty() {
             let _ = writeln!(result, "{prefix}    Constructor Args:");
             for arg in args {
-                let rendered =
-                    soroban_spec_tools::to_string(arg).unwrap_or(String::from("<unable to parse>"));
-                let _ = writeln!(result, "{prefix}      {}", sanitize(&rendered));
+                let _ = writeln!(result, "{prefix}      {}", render_arg(arg));
             }
         }
     }
+}
+
+/// Render a single auth-entry argument for display in the approval prompt.
+///
+/// Uses the typed XDR JSON form (e.g. `{"map":[{"key":{"u32":1},...}]}`) rather
+/// than `soroban_spec_tools::to_string`: the latter keys JSON objects by the
+/// stringified map key, so two keys of different ScVal types that print the same
+/// (`U32(1)` and `Symbol("1")`, or `I128(5)` and `String("5")`) collapse onto one
+/// JSON key and the later entry silently overwrites the earlier one. A contract
+/// could use that to hide a high-value map entry behind a decoy, showing the user
+/// one map while they sign another. The typed form keeps every key's type, so no
+/// entry can be hidden. `terminal_json` also escapes C0/C1 control bytes, so the
+/// output is already safe to print without `sanitize`.
+fn render_arg(arg: &ScVal) -> String {
+    soroban_spec_tools::terminal_json::to_string(arg).unwrap_or(String::from("<unable to render>"))
 }
 
 /// Format an ScAddress as a strkey string for display.
@@ -155,7 +166,7 @@ fn format_address(address: &ScAddress) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::xdr::ScSymbol;
+    use crate::xdr::{Int128Parts, ScMapEntry, ScSymbol};
     use soroban_spec_tools::test_utils::assert_no_control_chars;
 
     fn sc_symbol(s: &str) -> ScSymbol {
@@ -211,6 +222,48 @@ mod tests {
         };
 
         assert_no_control_chars(&format_auth_entry(&entry));
+    }
+
+    // Map keys of different ScVal types can print identically (`U32(1)` and
+    // `Symbol("1")` both render as `1`). The approval prompt must not collapse
+    // them: a contract could otherwise hide a high-value entry behind a decoy
+    // key of another type, so the hidden entry has to stay visible.
+    #[test]
+    fn format_auth_entry_renders_colliding_map_keys_without_loss() {
+        let map = ScVal::Map(Some(
+            vec![
+                ScMapEntry {
+                    key: ScVal::U32(1),
+                    val: ScVal::I128(Int128Parts {
+                        hi: 0,
+                        lo: 9_999_990_000_000,
+                    }),
+                },
+                ScMapEntry {
+                    key: ScVal::Symbol(sc_symbol("1")),
+                    val: ScVal::I128(Int128Parts { hi: 0, lo: 1 }),
+                },
+            ]
+            .try_into()
+            .unwrap(),
+        ));
+        let entry = SorobanAuthorizationEntry {
+            credentials: SorobanCredentials::SourceAccount,
+            root_invocation: SorobanAuthorizedInvocation {
+                function: SorobanAuthorizedFunction::ContractFn(InvokeContractArgs {
+                    contract_address: ScAddress::Contract(stellar_xdr::ContractId(Hash([0; 32]))),
+                    function_name: sc_symbol("withdraw_many"),
+                    args: vec![map].try_into().unwrap(),
+                }),
+                sub_invocations: VecM::default(),
+            },
+        };
+
+        let out = format_auth_entry(&entry);
+        // The hidden high-value entry must be shown, not overwritten by the decoy.
+        assert!(out.contains("9999990000000"), "rendered as: {out}");
+        // The typed key must be preserved, not collapsed to a bare `"1"`.
+        assert!(out.contains("u32"), "rendered as: {out}");
     }
 
     #[test]
