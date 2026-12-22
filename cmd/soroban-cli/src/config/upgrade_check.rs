@@ -8,7 +8,7 @@ use std::fs;
 
 use super::data::project_dir;
 
-const FILE_NAME: &str = "upgrade_check.json";
+pub(crate) const FILE_NAME: &str = "upgrade_check.json";
 
 /// The `UpgradeCheck` struct represents the state of the upgrade check.
 /// This state is global and stored in the `upgrade_check.json` file in

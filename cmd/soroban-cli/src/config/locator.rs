@@ -724,14 +724,92 @@ pub(crate) fn enforce_hardened_tree(
     Ok((changed_dirs, changed_files))
 }
 
+/// Entries the CLI owns under a config root. Only these are hardened, so a
+/// config dir pointed at a shared directory leaves everything else alone.
+#[cfg(unix)]
+const CONFIG_ENTRIES: &[&str] = &["identity", "network", "contract-ids", "config.toml"];
+
 #[cfg(unix)]
 fn fix_config_permissions(root: std::path::PathBuf) {
     // Config files are data, never executable, and the CLI must be able to
     // rewrite them, so normalize each to exactly 0600.
-    let Ok((dirs, files)) = enforce_hardened_tree(&root, FileMode::Exact) else {
-        return;
-    };
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    for entry in CONFIG_ENTRIES {
+        if let Ok((d, f)) = enforce_hardened_tree(&root.join(entry), FileMode::Exact) {
+            dirs.extend(d);
+            files.extend(f);
+        }
+    }
+    print_permission_updates(&dirs, &files);
+}
 
+/// Hardens `path` alone (0700 for a directory, 0600 for a file), skipping
+/// symlinks and missing paths. Returns the changed path as a dir or a file.
+#[cfg(unix)]
+fn enforce_hardened_entry(path: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return (vec![], vec![]);
+    };
+    if meta.file_type().is_symlink() {
+        return (vec![], vec![]);
+    }
+    let target = if meta.is_dir() { 0o700 } else { 0o600 };
+    if meta.permissions().mode() & 0o777 == target
+        || std::fs::set_permissions(path, std::fs::Permissions::from_mode(target)).is_err()
+    {
+        return (vec![], vec![]);
+    }
+    if meta.is_dir() {
+        (vec![path.to_path_buf()], vec![])
+    } else {
+        (vec![], vec![path.to_path_buf()])
+    }
+}
+
+/// Creates `dir` and any missing ancestors at 0700 and hardens `dir` itself.
+/// Pre-existing ancestors are left alone.
+pub(crate) fn create_hardened_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        let (dirs, _) = enforce_hardened_entry(dir);
+        print_permission_updates(&dirs, &[]);
+    }
+
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(dir)?;
+
+    Ok(())
+}
+
+/// Warns when `dir` is accessible by other users. For directories that may be
+/// shared (config and data roots), whose permissions the CLI leaves alone.
+#[allow(unused_variables)]
+pub(crate) fn warn_if_accessible(print: &Print, dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(meta) = std::fs::metadata(dir) else {
+            return;
+        };
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            print.warnln(format!(
+                "{} is accessible by other users (mode {mode:o}).",
+                dir.display()
+            ));
+        }
+    }
+}
+
+#[cfg(unix)]
+fn print_permission_updates(dirs: &[PathBuf], files: &[PathBuf]) {
     let print = Print::new(false);
     if !dirs.is_empty() {
         print.warnln("Updated config directory permissions to 0700.");
@@ -791,7 +869,10 @@ pub fn ensure_directory(dir: PathBuf) -> Result<PathBuf, Error> {
             .mode(0o700)
             .create(parent)
             .map_err(|_| dir_creation_failed(parent))?;
-        fix_config_permissions(parent.to_path_buf());
+        // Leave a pre-existing parent alone: it may not belong to the CLI
+        // (e.g. a shared config dir).
+        let (_, files) = enforce_hardened_entry(&dir);
+        print_permission_updates(&[], &files);
     }
 
     #[cfg(not(unix))]
@@ -873,6 +954,11 @@ impl KeyType {
         value: &T,
         pwd: &Path,
     ) -> Result<PathBuf, Error> {
+        // Harden the CLI-owned entries first so `ensure_directory` doesn't
+        // warn about a loose `identity/` or `network/` it's about to write to.
+        #[cfg(unix)]
+        fix_config_permissions(pwd.to_path_buf());
+
         let filepath = ensure_directory(self.path(pwd, key))?;
         let data = toml::to_string(value).map_err(|_| Error::ConfigSerialization)?;
         write_hardened_file(&filepath, data.as_bytes()).map_err(|error| {
@@ -881,9 +967,6 @@ impl KeyType {
                 error,
             }
         })?;
-
-        #[cfg(unix)]
-        fix_config_permissions(pwd.to_path_buf());
 
         Ok(filepath)
     }
@@ -1331,6 +1414,86 @@ mod tests {
             "identity directory should be owner-only (0700), got {:o}",
             perms.mode() & 0o777
         );
+    }
+
+    #[cfg(unix)]
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    fn create_unrelated_entries(root: &Path) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = root.join("other-tool");
+        let script = dir.join("run.sh");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, script)
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn config_writers_leave_unrelated_entries_in_config_root_untouched() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let (dir, script) = create_unrelated_entries(root.path());
+        let unrelated_file = root.path().join("notes.txt");
+        std::fs::write(&unrelated_file, "").unwrap();
+        std::fs::set_permissions(&unrelated_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let args = Args {
+            config_dir: Some(root.path().to_path_buf()),
+        };
+        let secret = Secret::SecretKey {
+            secret_key: "SBF5HLRREHMS36XZNTUSKZ6FTXDZGNXOHF4EXKUL5UCWZLPBX3NGJ4BH".to_string(),
+        };
+        let network = Network {
+            rpc_url: "http://localhost:8000/rpc".to_string(),
+            rpc_headers: vec![],
+            network_passphrase: "Standalone Network ; February 2017".to_string(),
+        };
+        args.write_identity("alice", &secret).unwrap();
+        args.write_network("custom", &network).unwrap();
+        args.save_contract_id(
+            "Standalone Network ; February 2017",
+            &Contract([0; 32]),
+            "token",
+        )
+        .unwrap();
+        args.write_default_network("custom").unwrap();
+        args.write_default_identity("alice").unwrap();
+        args.write_default_inclusion_fee(100).unwrap();
+        args.write_default_container_engine("docker").unwrap();
+
+        assert_eq!(mode(root.path()), 0o755);
+        assert_eq!(mode(&dir), 0o755);
+        assert_eq!(mode(&script), 0o755);
+        assert_eq!(mode(&unrelated_file), 0o644);
+
+        let unlisted: Vec<String> = std::fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| !["other-tool", "notes.txt"].contains(&name.as_str()))
+            .filter(|name| !CONFIG_ENTRIES.contains(&name.as_str()))
+            .collect();
+        assert!(unlisted.is_empty(), "add {unlisted:?} to CONFIG_ENTRIES");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn ensure_directory_leaves_unrelated_entries_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        let (dir, script) = create_unrelated_entries(root.path());
+
+        ensure_directory(root.path().join("upgrade_check.json")).unwrap();
+
+        assert_eq!(mode(root.path()), 0o755);
+        assert_eq!(mode(&dir), 0o755);
+        assert_eq!(mode(&script), 0o755);
     }
 
     use crate::test_utils::{with_cwd_guard, with_env_guard};
