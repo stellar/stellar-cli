@@ -5,14 +5,14 @@ use std::str::FromStr;
 use itertools::Itertools;
 use serde_json::{json, Value};
 use stellar_xdr::{
-    AccountId, BytesM, ContractExecutable, ContractExecutableExternalRef, ContractId,
+    AccountId, BytesM, ContractExecutable, ContractExecutableExternalRef, ContractId, Duration,
     Error as XdrError, Hash, Int128Parts, Int256Parts, MuxedContract, MuxedEd25519Account,
     PublicKey, ScAddress, ScBytes, ScContractInstance, ScMap, ScMapEntry, ScNonceKey, ScSpecEntry,
     ScSpecEventV0, ScSpecFunctionV0, ScSpecTypeDef as ScType, ScSpecTypeMap, ScSpecTypeOption,
     ScSpecTypeResult, ScSpecTypeTuple, ScSpecTypeUdt, ScSpecTypeVec, ScSpecUdtEnumV0,
     ScSpecUdtErrorEnumCaseV0, ScSpecUdtErrorEnumV0, ScSpecUdtStructV0, ScSpecUdtUnionCaseTupleV0,
     ScSpecUdtUnionCaseV0, ScSpecUdtUnionCaseVoidV0, ScSpecUdtUnionV0, ScString, ScSymbol, ScVal,
-    ScVec, StringM, UInt128Parts, UInt256Parts, Uint256, VecM,
+    ScVec, StringM, TimePoint, UInt128Parts, UInt256Parts, Uint256, VecM,
 };
 
 pub mod contract;
@@ -336,6 +336,8 @@ impl Spec {
                 | ScType::I64
                 | ScType::U32
                 | ScType::U64
+                | ScType::Timepoint
+                | ScType::Duration
                 | ScType::String
                 | ScType::Symbol
                 | ScType::Address
@@ -935,10 +937,26 @@ pub fn from_json_primitives(v: &Value, t: &ScType) -> Result<ScVal, Error> {
             n.as_i64()
                 .ok_or_else(|| Error::InvalidValue(Some(t.clone())))?,
         ),
-        (ScType::U64 | ScType::Timepoint | ScType::Duration, Value::Number(n)) => ScVal::U64(
+        (ScType::U64, Value::Number(n)) => ScVal::U64(
             n.as_u64()
                 .ok_or_else(|| Error::InvalidValue(Some(t.clone())))?,
         ),
+        (ScType::Timepoint, Value::Number(n)) => ScVal::Timepoint(TimePoint(
+            n.as_u64()
+                .ok_or_else(|| Error::InvalidValue(Some(t.clone())))?,
+        )),
+        (ScType::Duration, Value::Number(n)) => ScVal::Duration(Duration(
+            n.as_u64()
+                .ok_or_else(|| Error::InvalidValue(Some(t.clone())))?,
+        )),
+        (ScType::Timepoint, Value::String(s)) => ScVal::Timepoint(TimePoint(
+            s.parse::<u64>()
+                .map_err(|_| Error::InvalidValue(Some(t.clone())))?,
+        )),
+        (ScType::Duration, Value::String(s)) => ScVal::Duration(Duration(
+            s.parse::<u64>()
+                .map_err(|_| Error::InvalidValue(Some(t.clone())))?,
+        )),
 
         // Symbol parsing
         (ScType::Symbol, Value::String(s)) => ScVal::Symbol(ScSymbol(
@@ -2721,5 +2739,94 @@ mod tests {
         let spec = Spec::new(&[]);
         let err = spec.find_function("evil\x1b[2J").unwrap_err();
         crate::test_utils::assert_no_control_chars(&format!("{err}"));
+    }
+
+    fn sym(s: &str) -> ScVal {
+        ScVal::Symbol(ScSymbol(s.try_into().unwrap()))
+    }
+
+    fn timed_action_spec() -> Spec {
+        let field = |name: &str, type_: ScType| stellar_xdr::ScSpecUdtStructFieldV0 {
+            doc: StringM::default(),
+            name: name.try_into().unwrap(),
+            type_,
+        };
+        let strukt = stellar_xdr::ScSpecUdtStructV0 {
+            doc: StringM::default(),
+            lib: StringM::default(),
+            name: "TimedAction".try_into().unwrap(),
+            fields: vec![
+                field("deadline", ScType::Timepoint),
+                field("elapsed", ScType::Duration),
+                field("count", ScType::U64),
+            ]
+            .try_into()
+            .unwrap(),
+        };
+        Spec::new(&[ScSpecEntry::UdtStructV0(strukt)])
+    }
+
+    fn timed_action_type() -> ScType {
+        ScType::Udt(stellar_xdr::ScSpecTypeUdt {
+            name: "TimedAction".try_into().unwrap(),
+        })
+    }
+
+    #[test]
+    fn struct_fields_of_type_timepoint_and_duration_parse_from_json_numbers() {
+        let spec = timed_action_spec();
+        let parsed = spec
+            .from_string(
+                r#"{"deadline": 1760501234, "elapsed": 60, "count": 7}"#,
+                &timed_action_type(),
+            )
+            .unwrap();
+        let ScVal::Map(Some(map)) = parsed else {
+            panic!("expected a map, got {parsed:?}");
+        };
+        let entries: Vec<(ScVal, ScVal)> = map
+            .0
+            .iter()
+            .map(|e| (e.key.clone(), e.val.clone()))
+            .collect();
+        assert_eq!(
+            entries,
+            vec![
+                (sym("count"), ScVal::U64(7),),
+                (sym("deadline"), ScVal::Timepoint(TimePoint(1_760_501_234)),),
+                (sym("elapsed"), ScVal::Duration(Duration(60))),
+            ]
+        );
+    }
+
+    #[test]
+    fn struct_fields_of_type_timepoint_and_duration_parse_from_json_strings() {
+        let spec = timed_action_spec();
+        let parsed = spec
+            .from_string(
+                r#"{"deadline": "1760501234", "elapsed": "60", "count": 7}"#,
+                &timed_action_type(),
+            )
+            .unwrap();
+        let ScVal::Map(Some(map)) = parsed else {
+            panic!("expected a map, got {parsed:?}");
+        };
+        let deadline = map.0.iter().find(|e| e.key == sym("deadline")).unwrap();
+        assert_eq!(deadline.val, ScVal::Timepoint(TimePoint(1_760_501_234)));
+        let elapsed = map.0.iter().find(|e| e.key == sym("elapsed")).unwrap();
+        assert_eq!(elapsed.val, ScVal::Duration(Duration(60)));
+    }
+
+    #[test]
+    fn top_level_timepoint_and_duration_arguments_still_parse() {
+        let spec = Spec::default();
+        assert_eq!(
+            spec.from_string("1760501234", &ScType::Timepoint).unwrap(),
+            ScVal::Timepoint(TimePoint(1_760_501_234))
+        );
+        assert_eq!(
+            spec.from_string("60", &ScType::Duration).unwrap(),
+            ScVal::Duration(Duration(60))
+        );
     }
 }
