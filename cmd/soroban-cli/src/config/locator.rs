@@ -447,11 +447,35 @@ impl Args {
         }
 
         print.infoln("Removing the key's cli config file");
-        KeyType::Identity.remove(name, &self.config_dir()?)
+        KeyType::Identity.remove(name, &self.config_dir()?)?;
+        self.clear_default_identity_if(name)
+    }
+
+    /// Clears the default identity when it names the identity that was just removed,
+    /// so later commands don't fail looking up an identity that no longer exists.
+    fn clear_default_identity_if(&self, name: &str) -> Result<(), Error> {
+        let path = self.global_config_path()?.join("config.toml");
+        let config = Config::load(&path)?;
+        if config.defaults.identity.as_deref() == Some(name) {
+            config.unset_identity().save_to(&path)?;
+        }
+        Ok(())
     }
 
     pub fn remove_network(&self, name: &str) -> Result<(), Error> {
-        KeyType::Network.remove(name, &self.config_dir()?)
+        KeyType::Network.remove(name, &self.config_dir()?)?;
+        self.clear_default_network_if(name)
+    }
+
+    /// Clears the default network when it names the network that was just removed,
+    /// so later commands don't fail looking up a network that no longer exists.
+    fn clear_default_network_if(&self, name: &str) -> Result<(), Error> {
+        let path = self.global_config_path()?.join("config.toml");
+        let config = Config::load(&path)?;
+        if config.defaults.network.as_deref() == Some(name) {
+            config.unset_network().save_to(&path)?;
+        }
+        Ok(())
     }
 
     fn load_contract_from_alias(&self, alias: &str) -> Result<Option<alias::Data>, Error> {
