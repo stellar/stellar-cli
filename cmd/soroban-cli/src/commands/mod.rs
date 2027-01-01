@@ -106,6 +106,13 @@ pub struct Root {
 
 impl Root {
     pub fn new() -> Result<Self, Error> {
+        // Placeholder binding languages are served by plugins, which must run before
+        // clap claims the built-in subcommand of the same name.
+        contract::bindings::plugin::run_plugin(Self::command()).map_err(|e| {
+            Error::Contract(contract::Error::Bindings(
+                contract::bindings::Error::Plugin(e),
+            ))
+        })?;
         Self::try_parse().map_err(|e| match e.kind() {
             ErrorKind::InvalidSubcommand => match plugin::default::run() {
                 Ok(()) => Error::Clap(e),
