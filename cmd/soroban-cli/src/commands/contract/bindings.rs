@@ -2,6 +2,7 @@ pub mod flutter;
 pub mod java;
 pub mod kmp;
 pub mod php;
+pub mod plugin;
 pub mod python;
 pub mod rust;
 pub mod swift;
@@ -36,6 +37,9 @@ pub enum Cmd {
 
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
+    #[error(transparent)]
+    Plugin(#[from] plugin::Error),
+
     #[error(transparent)]
     Rust(#[from] rust::Error),
 

@@ -86,3 +86,96 @@ fn get_paths() -> OsString {
         target_bin_path.into()
     }
 }
+
+#[cfg(unix)]
+mod bindings_plugins {
+    use assert_fs::{prelude::*, TempDir};
+    use predicates::str::contains;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn plugin_dir(plugins: &[(&str, &str)]) -> TempDir {
+        let dir = TempDir::new().unwrap();
+        for (name, script) in plugins {
+            let bin = dir.child(name);
+            bin.write_str(&format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(bin.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        dir
+    }
+
+    fn bindings(path: &std::path::Path, language: &str) -> assert_cmd::Command {
+        let mut cmd = soroban_test::stellar_bin();
+        cmd.env("PATH", path)
+            .args(["contract", "bindings", language]);
+        cmd
+    }
+
+    #[test]
+    fn language_plugin_receives_its_arguments() {
+        let dir = plugin_dir(&[("stellar-contract-bindings-python", r#"echo "args: $*""#)]);
+        bindings(dir.path(), "python")
+            .args(["--contract-id", "C123", "--output-dir", "out"])
+            .assert()
+            .success()
+            .stdout("args: --contract-id C123 --output-dir out\n");
+    }
+
+    #[test]
+    fn generic_plugin_receives_the_language_and_arguments() {
+        let dir = plugin_dir(&[("stellar-contract-bindings", r#"echo "args: $*""#)]);
+        bindings(dir.path(), "swift")
+            .args(["--wasm", "x.wasm"])
+            .assert()
+            .success()
+            .stdout("args: swift --wasm x.wasm\n");
+    }
+
+    #[test]
+    fn language_plugin_takes_precedence_over_generic_plugin() {
+        let dir = plugin_dir(&[
+            ("stellar-contract-bindings-java", r#"echo "java plugin""#),
+            ("stellar-contract-bindings", r#"echo "generic plugin""#),
+        ]);
+        bindings(dir.path(), "java")
+            .assert()
+            .success()
+            .stdout("java plugin\n");
+    }
+
+    #[test]
+    fn plugin_exit_code_is_returned() {
+        let dir = plugin_dir(&[("stellar-contract-bindings-php", "exit 3")]);
+        bindings(dir.path(), "php").assert().code(3);
+    }
+
+    #[test]
+    fn help_is_forwarded_to_the_plugin() {
+        let dir = plugin_dir(&[("stellar-contract-bindings-kmp", r#"echo "args: $*""#)]);
+        bindings(dir.path(), "kmp")
+            .arg("--help")
+            .assert()
+            .success()
+            .stdout("args: --help\n");
+    }
+
+    #[test]
+    fn without_a_plugin_the_placeholder_still_points_to_the_external_tool() {
+        let dir = plugin_dir(&[]);
+        bindings(dir.path(), "python")
+            .assert()
+            .failure()
+            .stderr(contains(
+                "python binding generation is not implemented in the stellar-cli",
+            ));
+    }
+
+    #[test]
+    fn built_in_rust_generator_is_not_replaced_by_a_plugin() {
+        let dir = plugin_dir(&[("stellar-contract-bindings-rust", r#"echo "plugin ran""#)]);
+        bindings(dir.path(), "rust")
+            .arg("--help")
+            .assert()
+            .success()
+            .stdout(contains("Generate Rust bindings"));
+    }
+}
