@@ -159,6 +159,82 @@ fn add_network(sandbox: &TestEnv, name: &str) {
         .stdout("");
 }
 
+fn read_config(sandbox: &TestEnv) -> String {
+    fs::read_to_string(sandbox.config_dir().join("config.toml")).unwrap_or_default()
+}
+
+#[test]
+fn removing_the_default_network_clears_the_default() {
+    let sandbox = TestEnv::default();
+    add_network(&sandbox, "custom");
+    add_network(&sandbox, "other");
+
+    sandbox
+        .new_assert_cmd("network")
+        .args(["use", "custom"])
+        .assert()
+        .success();
+    assert!(read_config(&sandbox).contains(r#"network = "custom""#));
+
+    // Removing a network that is not the default leaves the default alone.
+    sandbox
+        .new_assert_cmd("network")
+        .args(["rm", "other"])
+        .assert()
+        .success();
+    assert!(read_config(&sandbox).contains(r#"network = "custom""#));
+
+    // Removing the default network clears it.
+    sandbox
+        .new_assert_cmd("network")
+        .args(["rm", "custom"])
+        .assert()
+        .success();
+    assert!(!read_config(&sandbox).contains("network ="));
+
+    // Commands that rely on the default network work again.
+    sandbox
+        .new_assert_cmd("contract")
+        .args(["id", "asset", "--asset", "native"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn removing_the_default_identity_clears_the_default() {
+    let sandbox = TestEnv::default();
+    for name in ["alice", "bob"] {
+        sandbox
+            .new_assert_cmd("keys")
+            .args(["generate", name])
+            .assert()
+            .success();
+    }
+
+    sandbox
+        .new_assert_cmd("keys")
+        .args(["use", "alice"])
+        .assert()
+        .success();
+    assert!(read_config(&sandbox).contains(r#"identity = "alice""#));
+
+    // Removing an identity that is not the default leaves the default alone.
+    sandbox
+        .new_assert_cmd("keys")
+        .args(["rm", "bob", "--force"])
+        .assert()
+        .success();
+    assert!(read_config(&sandbox).contains(r#"identity = "alice""#));
+
+    // Removing the default identity clears it.
+    sandbox
+        .new_assert_cmd("keys")
+        .args(["rm", "alice", "--force"])
+        .assert()
+        .success();
+    assert!(!read_config(&sandbox).contains("identity ="));
+}
+
 #[test]
 fn multiple_networks() {
     let sandbox = TestEnv::default();
