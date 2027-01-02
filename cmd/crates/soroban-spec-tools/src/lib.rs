@@ -36,6 +36,12 @@ pub enum Error {
     InvalidValue(Option<ScType>),
     #[error("value {value} is not valid for user-defined type {name}")]
     InvalidUdtValue { name: String, value: String },
+    #[error("tuple struct {name} expects {expected} values, got {actual}")]
+    TupleStructArity {
+        name: String,
+        expected: usize,
+        actual: usize,
+    },
     #[error("Unknown case {0} for {1}")]
     EnumCase(String, String),
     #[error("Enum {0} missing value for type {1}")]
@@ -425,6 +431,16 @@ impl Spec {
         strukt: &ScSpecUdtStructV0,
         array: &[Value],
     ) -> Result<ScVal, Error> {
+        // A tuple struct needs exactly one value per field. Anything else would
+        // otherwise be silently truncated by the zip below, dropping extra
+        // values or producing a shorter vector, so reject it as malformed.
+        if array.len() != strukt.fields.len() {
+            return Err(Error::TupleStructArity {
+                name: sanitize(&strukt.name.to_utf8_string_lossy()),
+                expected: strukt.fields.len(),
+                actual: array.len(),
+            });
+        }
         let items = strukt
             .fields
             .to_vec()
@@ -2721,5 +2737,43 @@ mod tests {
         let spec = Spec::new(&[]);
         let err = spec.find_function("evil\x1b[2J").unwrap_err();
         crate::test_utils::assert_no_control_chars(&format!("{err}"));
+    }
+
+    #[test]
+    fn tuple_struct_wrong_arity_errors_instead_of_truncating() {
+        // Regression for https://github.com/stellar/stellar-cli/issues/2748:
+        // a tuple struct given as a JSON array with too many or too few values
+        // must return an arity error. Extra values used to be silently dropped
+        // by the zip, and missing values produced a shorter vector.
+        let spec = get_custom_types_spec();
+        let type_ = &spec.find_function("tuple_strukt").unwrap().inputs[0].type_;
+        let ok = spec
+            .from_string(r#"[{"a": 42, "b": true, "c": "world"}, "First"]"#, type_)
+            .unwrap();
+        assert!(matches!(ok, ScVal::Vec(Some(_))), "got {ok:?}");
+        for (bad, actual) in [
+            (r#"[{"a": 42, "b": true, "c": "world"}, "First", 7]"#, 3),
+            (r#"[{"a": 42, "b": true, "c": "world"}]"#, 1),
+            (r"[]", 0),
+        ] {
+            let err = spec.from_string(bad, type_).unwrap_err();
+            assert!(
+                matches!(err, Error::TupleStructArity { expected: 2, actual: a, .. } if a == actual),
+                "input {bad}: got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tuple_struct_positional_object_still_parses() {
+        let spec = get_custom_types_spec();
+        let type_ = &spec.find_function("tuple_strukt").unwrap().inputs[0].type_;
+        let ok = spec
+            .from_string(
+                r#"{"0": {"a": 42, "b": true, "c": "world"}, "1": "First"}"#,
+                type_,
+            )
+            .unwrap();
+        assert!(matches!(ok, ScVal::Vec(Some(_))), "got {ok:?}");
     }
 }
